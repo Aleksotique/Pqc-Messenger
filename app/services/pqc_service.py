@@ -1,0 +1,121 @@
+import base64
+import os
+
+import oqs
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+
+ML_KEM_ALGORITHM = "ML-KEM-768"
+AES_KEY_SIZE = 32
+AES_NONCE_SIZE = 12
+
+
+def generate_mlkem_keypair():
+    """
+    Génère une paire de clés ML-KEM-768.
+
+    Retourne :
+        public_key : clé publique
+        secret_key : clé privée
+    """
+    kem = oqs.KeyEncapsulation(ML_KEM_ALGORITHM)
+
+    public_key = kem.generate_keypair()
+    secret_key = kem.export_secret_key()
+
+    return public_key, secret_key
+
+
+def encapsulate(public_key: bytes):
+    """
+    Alice utilise la clé publique de Bob.
+
+    Retourne :
+        kem_ciphertext
+        shared_secret
+    """
+    kem = oqs.KeyEncapsulation(ML_KEM_ALGORITHM)
+
+    kem_ciphertext, shared_secret = kem.encap_secret(public_key)
+
+    return kem_ciphertext, shared_secret
+
+
+def decapsulate(secret_key: bytes, kem_ciphertext: bytes):
+    """
+    Bob récupère le secret partagé grâce à sa clé privée.
+    """
+    kem = oqs.KeyEncapsulation(
+        ML_KEM_ALGORITHM,
+        secret_key=secret_key,
+    )
+
+    shared_secret = kem.decap_secret(kem_ciphertext)
+
+    return shared_secret
+
+
+def derive_aes_key(shared_secret: bytes) -> bytes:
+    """
+    Transforme le secret partagé ML-KEM
+    en clé AES-256 avec HKDF-SHA256.
+    """
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=AES_KEY_SIZE,
+        salt=None,
+        info=b"pqc-messenger/ml-kem-768/aes-256-gcm",
+    )
+
+    return hkdf.derive(shared_secret)
+
+
+def encrypt_message(message: str, aes_key: bytes) -> str:
+    """
+    Chiffre un message avec AES-256-GCM.
+    """
+    if len(aes_key) != AES_KEY_SIZE:
+        raise ValueError("La clé AES doit faire 32 octets")
+
+    nonce = os.urandom(AES_NONCE_SIZE)
+
+    aesgcm = AESGCM(aes_key)
+
+    ciphertext = aesgcm.encrypt(
+        nonce,
+        message.encode("utf-8"),
+        None,
+    )
+
+    encrypted_data = nonce + ciphertext
+
+    return base64.b64encode(encrypted_data).decode("utf-8")
+
+
+def decrypt_message(encrypted_message: str, aes_key: bytes) -> str:
+    """
+    Déchiffre un message avec AES-256-GCM.
+    """
+    if len(aes_key) != AES_KEY_SIZE:
+        raise ValueError("La clé AES doit faire 32 octets")
+
+    encrypted_data = base64.b64decode(encrypted_message)
+
+    if len(encrypted_data) < AES_NONCE_SIZE:
+        raise ValueError("Ciphertext invalide")
+
+    nonce = encrypted_data[:AES_NONCE_SIZE]
+    ciphertext = encrypted_data[AES_NONCE_SIZE:]
+
+    aesgcm = AESGCM(aes_key)
+
+    plaintext = aesgcm.decrypt(
+        nonce,
+        ciphertext,
+        None,
+    )
+
+    return plaintext.decode("utf-8")

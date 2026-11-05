@@ -1,0 +1,115 @@
+import base64
+
+from flask_restful import Resource, reqparse
+from flask_jwt_extended import jwt_required, get_jwt_identity
+
+from app import db
+from app.models.message import Message
+from app.models.handshake import Handshake
+
+
+class MessageListResource(Resource):
+
+    @jwt_required()
+    def post(self):
+        parser = reqparse.RequestParser()
+        parser.add_argument("recipient_id", required=True, type=int)
+        parser.add_argument("handshake_id", required=True, type=int)
+        parser.add_argument("ciphertext", required=True, type=str)
+
+        data = parser.parse_args()
+
+        sender_id = int(get_jwt_identity())
+        recipient_id = data["recipient_id"]
+        handshake_id = data["handshake_id"]
+        ciphertext = data["ciphertext"]
+
+        # Vérification Base64 du ciphertext
+        try:
+            decoded_ciphertext = base64.b64decode(
+                ciphertext,
+                validate=True
+            )
+        except Exception:
+            return {
+                "message": "Ciphertext Base64 invalide"
+            }, 400
+
+        if not decoded_ciphertext:
+            return {
+                "message": "Ciphertext vide"
+            }, 400
+
+        # Vérification du handshake
+        handshake = Handshake.query.filter_by(
+            id=handshake_id
+        ).first()
+
+        if not handshake:
+            return {
+                "message": "Handshake introuvable"
+            }, 404
+
+        # Seul l'initiateur peut envoyer le message
+        if handshake.initiator_id != sender_id:
+            return {
+                "message": "L'utilisateur n'est pas l'initiateur du handshake"
+            }, 403
+
+        # Le destinataire doit correspondre au handshake
+        if handshake.recipient_id != recipient_id:
+            return {
+                "message": "Destinataire incompatible avec le handshake"
+            }, 400
+
+        # Le handshake doit être terminé
+        if handshake.status != "responded":
+            return {
+                "message": "Handshake non terminé"
+            }, 409
+
+        # Création du message
+        message = Message(
+            sender_id=sender_id,
+            recipient_id=recipient_id,
+            handshake_id=handshake_id,
+            ciphertext=ciphertext,
+        )
+
+        try:
+            db.session.add(message)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+
+        return {
+            "message": "Message chiffré enregistré",
+            "id": message.id,
+            "handshake_id": message.handshake_id,
+        }, 201
+
+    @jwt_required()
+    def get(self):
+        user_id = int(get_jwt_identity())
+
+        messages = Message.query.filter(
+            (Message.sender_id == user_id) |
+            (Message.recipient_id == user_id)
+        ).order_by(
+            Message.created_at.asc()
+        ).all()
+
+        return {
+            "messages": [
+                {
+                    "id": message.id,
+                    "sender_id": message.sender_id,
+                    "recipient_id": message.recipient_id,
+                    "handshake_id": message.handshake_id,
+                    "ciphertext": message.ciphertext,
+                    "created_at": message.created_at.isoformat(),
+                }
+                for message in messages
+            ]
+        }, 200
