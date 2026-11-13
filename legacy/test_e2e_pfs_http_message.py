@@ -40,9 +40,6 @@ def login(email, password):
     return response.json()["access_token"]
 
 
-# ============================================================
-# 1. Connexion Alice / Bob
-# ============================================================
 
 alice_token = login(
     "alice@test.com",
@@ -63,9 +60,6 @@ bob_headers = {
 }
 
 
-# ============================================================
-# 2. Bob prépare une One-Time PreKey
-# ============================================================
 
 bob_prekeys = get_or_create_prekeys(10)
 
@@ -76,9 +70,6 @@ bob_prekey_public = bob_prekey["public_key"]
 print("PreKey locale de Bob générée.")
 
 
-# ============================================================
-# 3. Bob publie la PreKey publique
-# ============================================================
 
 response = requests.post(
     f"{BASE_URL}/prekeys",
@@ -104,9 +95,6 @@ save_prekey_mapping(
 )
 
 
-# ============================================================
-# 4. Alice récupère la PreKey de Bob
-# ============================================================
 
 response = requests.get(
     f"{BASE_URL}/prekeys/2/{server_prekey_id}",
@@ -133,9 +121,7 @@ assert (
 )
 
 
-# ============================================================
-# 5. Alice génère sa clé éphémère
-# ============================================================
+
 
 alice_ephemeral_public, alice_ephemeral_private = (
     generate_ephemeral_keypair()
@@ -144,9 +130,6 @@ alice_ephemeral_public, alice_ephemeral_private = (
 print("Clé éphémère Alice générée.")
 
 
-# ============================================================
-# 6. Alice génère S1
-# ============================================================
 
 prekey_ciphertext, alice_s1 = (
     create_prekey_secret(
@@ -156,10 +139,6 @@ prekey_ciphertext, alice_s1 = (
 
 print("S1 généré côté Alice.")
 
-
-# ============================================================
-# 7. Alice crée le handshake HTTP
-# ============================================================
 
 response = requests.post(
     f"{BASE_URL}/handshakes",
@@ -188,10 +167,6 @@ handshake_id = response.json()["id"]
 print("Handshake ID :", handshake_id)
 
 
-# ============================================================
-# 8. Bob récupère le handshake
-# ============================================================
-
 response = requests.get(
     f"{BASE_URL}/handshakes",
     headers=bob_headers,
@@ -214,10 +189,6 @@ handshake = next(
 assert handshake["status"] == "pending"
 
 
-# ============================================================
-# 9. Bob récupère sa clé privée localement
-# ============================================================
-
 bob_prekey_private = (
     load_prekey_private_by_server_id(
         server_prekey_id
@@ -230,9 +201,6 @@ print(
 )
 
 
-# ============================================================
-# 10. Bob récupère S1
-# ============================================================
 
 bob_s1 = recover_prekey_secret(
     bob_prekey_private,
@@ -249,9 +217,6 @@ print(
 )
 
 
-# ============================================================
-# 11. Bob génère S2 LOCALLEMENT
-# ============================================================
 
 alice_ephemeral_public_from_server = (
     base64.b64decode(
@@ -271,9 +236,6 @@ print(
 )
 
 
-# ============================================================
-# 12. Bob répond au handshake
-# ============================================================
 
 response = requests.post(
     f"{BASE_URL}/handshakes/"
@@ -294,9 +256,6 @@ print(
 assert response.status_code == 200, response.text
 
 
-# ============================================================
-# 13. Alice récupère la réponse
-# ============================================================
 
 response = requests.get(
     f"{BASE_URL}/handshakes/{handshake_id}",
@@ -332,10 +291,6 @@ assert (
 )
 
 
-# ============================================================
-# 14. Alice récupère S2
-# ============================================================
-
 alice_s2 = recover_ephemeral_secret(
     alice_ephemeral_private,
     server_ephemeral_ciphertext,
@@ -347,10 +302,6 @@ print(
     "S2 identique chez Alice et Bob."
 )
 
-
-# ============================================================
-# 15. Clé de session
-# ============================================================
 
 alice_session_key = derive_session_key(
     alice_s1,
@@ -372,10 +323,6 @@ print(
 )
 
 
-# ============================================================
-# 16. Alice chiffre le vrai message
-# ============================================================
-
 plaintext = (
     "Bonjour Bob, ceci est le vrai message "
     "E2E avec ML-KEM-768 + PFS !"
@@ -390,10 +337,6 @@ print(
     "Message chiffré côté Alice."
 )
 
-
-# ============================================================
-# 17. Alice envoie le ciphertext au serveur
-# ============================================================
 
 response = requests.post(
     f"{BASE_URL}/messages",
@@ -419,10 +362,6 @@ print(
     message_id
 )
 
-
-# ============================================================
-# 18. Bob récupère le message
-# ============================================================
 
 response = requests.get(
     f"{BASE_URL}/messages",
@@ -455,9 +394,6 @@ print(
 )
 
 
-# ============================================================
-# 19. Bob déchiffre LOCALLEMENT
-# ============================================================
 
 decrypted = decrypt_session_message(
     server_ciphertext,
@@ -471,11 +407,6 @@ print(decrypted)
 assert decrypted == plaintext
 
 
-# ============================================================
-# 20. Vérification importante :
-#     le plaintext n'est pas envoyé au serveur
-# ============================================================
-
 assert plaintext not in ciphertext
 assert plaintext not in server_ciphertext
 
@@ -486,9 +417,6 @@ print(
 )
 
 
-# ============================================================
-# 21. Nettoyage
-# ============================================================
 
 alice_s1 = None
 alice_s2 = None
@@ -513,10 +441,6 @@ print(
     "Clés privées temporaires supprimées."
 )
 
-
-# ============================================================
-# 22. Vérification One-Time PreKey
-# ============================================================
 
 response = requests.get(
     f"{BASE_URL}/prekeys/2/{server_prekey_id}",

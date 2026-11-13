@@ -6,7 +6,6 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_restful import Api
 from flask_jwt_extended import JWTManager
 from flask_migrate import Migrate
-
 db = SQLAlchemy()
 
 
@@ -128,11 +127,6 @@ def create_app():
         "/api/handshakes/<int:handshake_id>"
     )
 
-    with app.app_context():
-        from app.models.user import User
-        from app.models.message import Message
-        from app.models.prekey import PreKey
-        from app.models.handshake import Handshake
-        db.create_all()
+    from app.models import user, message, prekey, handshake
 
     return app

@@ -73,27 +73,17 @@ def recover_ephemeral_secret(
     )
 
 
-def derive_session_key(
-    prekey_secret: bytes,
-    ephemeral_secret: bytes,
-) -> bytes:
+def derive_session_key(s1: bytes, s2: bytes, context: bytes) -> bytes:
     """
-    Combine les deux secrets ML-KEM puis dérive
-    une clé AES-256 de session avec HKDF-SHA256.
+    Dérive la clé de session en liant explicitement le contexte
+    du handshake (identifiants, clés publiques, ciphertexts).
     """
-    combined_secret = (
-        prekey_secret +
-        ephemeral_secret
-    )
-
-    hkdf = HKDF(
+    return HKDF(
         algorithm=hashes.SHA256(),
-        length=AES_KEY_SIZE,
+        length=32,
         salt=None,
-        info=b"pqc-messenger/ml-kem-768/otp-prekey-pfs/aes-256-gcm",
-    )
-
-    return hkdf.derive(combined_secret)
+        info=b"pqc-messenger/session/v2|" + context,
+    ).derive(s1 + s2)
 
 
 def encrypt_session_message(

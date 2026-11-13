@@ -174,15 +174,13 @@ def main():
 
     print(f"Deuxième réponse : {response2.status_code}")
 
-    # ---------------------------------------------------------
-    # 9. Vérification
-    # ---------------------------------------------------------
+
     if response2.status_code != 404:
         print(response2.text)
         print("❌ ÉCHEC : le handshake a pu être rejoué.")
         sys.exit(1)
 
-    print("✅ Replay correctement bloqué.")
+    print("Replay correctement bloqué.")
     print("   Le handshake n'est plus en état 'pending'.")
 
     print("\n" + "=" * 60)
