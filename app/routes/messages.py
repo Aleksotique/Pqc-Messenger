@@ -2,6 +2,7 @@ import base64
 
 from flask_restful import Resource, reqparse
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.models.message import Message
@@ -16,6 +17,7 @@ class MessageListResource(Resource):
         parser.add_argument("recipient_id", required=True, type=int)
         parser.add_argument("handshake_id", required=True, type=int)
         parser.add_argument("ciphertext", required=True, type=str)
+        parser.add_argument("counter", required=True, type=int)
 
         data = parser.parse_args()
 
@@ -23,6 +25,12 @@ class MessageListResource(Resource):
         recipient_id = data["recipient_id"]
         handshake_id = data["handshake_id"]
         ciphertext = data["ciphertext"]
+        counter = data["counter"]
+
+        if counter < 0:
+            return {
+                "message": "Compteur invalide"
+            }, 400
 
         # Vérification Base64 du ciphertext
         try:
@@ -68,17 +76,24 @@ class MessageListResource(Resource):
                 "message": "Handshake non terminé"
             }, 409
 
-        # Création du message
         message = Message(
             sender_id=sender_id,
             recipient_id=recipient_id,
             handshake_id=handshake_id,
             ciphertext=ciphertext,
+            counter=counter,
         )
 
         try:
             db.session.add(message)
             db.session.commit()
+        except IntegrityError:
+            # Contrainte uq_messages_handshake_sender_counter :
+            # ce compteur a déjà été enregistré pour ce handshake.
+            db.session.rollback()
+            return {
+                "message": "Compteur déjà utilisé pour ce handshake"
+            }, 409
         except Exception:
             db.session.rollback()
             raise
@@ -87,6 +102,7 @@ class MessageListResource(Resource):
             "message": "Message chiffré enregistré",
             "id": message.id,
             "handshake_id": message.handshake_id,
+            "counter": message.counter,
         }, 201
 
     @jwt_required()

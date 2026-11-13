@@ -18,6 +18,7 @@ def send_message(client, alice, bob, session, ciphertext):
             "recipient_id": bob.id,
             "handshake_id": session.handshake_id,
             "ciphertext": ciphertext,
+            "counter": 0,
         },
     )
 

@@ -37,6 +37,7 @@ def test_tiers_ne_voit_pas_les_messages_des_autres(
             "recipient_id": bob.id,
             "handshake_id": session.handshake_id,
             "ciphertext": encrypt_session_message("secret", session.alice_key),
+            "counter": 0,
         },
     )
 

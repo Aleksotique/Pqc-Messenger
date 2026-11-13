@@ -6,6 +6,15 @@ from app import db
 class Message(db.Model):
     __tablename__ = "messages"
 
+    __table_args__ = (
+        db.UniqueConstraint(
+            "handshake_id",
+            "sender_id",
+            "counter",
+            name="uq_messages_handshake_sender_counter",
+        ),
+    )
+
     id = db.Column(
         db.Integer,
         primary_key=True
@@ -31,6 +40,11 @@ class Message(db.Model):
 
     ciphertext = db.Column(
         db.Text,
+        nullable=False
+    )
+
+    counter = db.Column(
+        db.Integer,
         nullable=False
     )
 
