@@ -1,10 +1,11 @@
 import base64
 from datetime import datetime, timezone
 
+from flask import current_app
 from flask_restful import Resource, reqparse
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from app import db
+from app import db, limiter
 from app.models.handshake import Handshake, HANDSHAKE_TTL
 from app.models.prekey import PreKey
 
@@ -18,6 +19,14 @@ def _now():
 
 
 class HandshakeListResource(Resource):
+
+    # Limite par utilisateur (clé JWT) sur la création uniquement
+    decorators = [
+        limiter.limit(
+            lambda: current_app.config["HANDSHAKE_RATE_LIMIT"],
+            methods=["POST"],
+        )
+    ]
 
     @jwt_required()
     def post(self):

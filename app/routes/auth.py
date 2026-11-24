@@ -1,12 +1,21 @@
+from flask import current_app
+from flask_limiter.util import get_remote_address
 from flask_restful import Resource, reqparse
 from flask_jwt_extended import create_access_token
 
-from app import db
+from app import db, limiter
 from app.models.user import User
 from app.services.password_service import hash_password, verify_password
 
 
 class RegisterResource(Resource):
+
+    decorators = [
+        limiter.limit(
+            lambda: current_app.config["REGISTER_RATE_LIMIT"],
+            key_func=get_remote_address,
+        )
+    ]
 
     def post(self):
 
@@ -55,6 +64,13 @@ class RegisterResource(Resource):
 
 
 class LoginResource(Resource):
+
+    decorators = [
+        limiter.limit(
+            lambda: current_app.config["LOGIN_RATE_LIMIT"],
+            key_func=get_remote_address,
+        )
+    ]
 
     def post(self):
 

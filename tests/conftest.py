@@ -22,7 +22,7 @@ assert _db_name.endswith("_test"), "La base de test doit se terminer par _test"
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-at-least-32-bytes!!")
 
-from app import create_app, db  # noqa: E402
+from app import create_app, db, limiter  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 PASSWORD = "Secret123!"
@@ -30,8 +30,12 @@ PASSWORD = "Secret123!"
 
 @pytest.fixture(scope="session")
 def app():
+    # Le limiteur doit être initialisé ACTIVÉ (sinon Flask-Limiter n'initialise
+    # pas son stockage). On le désactive ensuite à l'exécution : les tests
+    # créent beaucoup d'utilisateurs et de connexions depuis la même adresse.
     flask_app = create_app()
     flask_app.config["TESTING"] = True
+    limiter.enabled = False
 
     with flask_app.app_context():
         # Applique les migrations Alembic : on teste aussi elles.
@@ -50,6 +54,21 @@ def clean_db(app):
             "RESTART IDENTITY CASCADE"
         ))
         db.session.commit()
+
+
+@pytest.fixture
+def rate_limited(app):
+    """
+    Active le rate limiting pour un test.
+
+    À placer EN DERNIER dans les arguments du test, pour que les
+    utilisateurs (alice, bob...) soient créés avant l'activation.
+    """
+    limiter.enabled = True
+    limiter.reset()
+    yield
+    limiter.enabled = False
+    limiter.reset()
 
 
 @pytest.fixture
