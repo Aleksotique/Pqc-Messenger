@@ -11,6 +11,7 @@ from app.services.pfs_service import (
     recover_ephemeral_secret,
     derive_session_key,
 )
+from app.services.ratchet_service import RatchetChain, derive_chains
 
 
 def b64(data: bytes) -> str:
@@ -19,6 +20,7 @@ def b64(data: bytes) -> str:
 
 def unb64(data: str) -> bytes:
     return base64.b64decode(data, validate=True)
+
 
 def session_context(h: dict) -> bytes:
     """
@@ -32,6 +34,7 @@ def session_context(h: dict) -> bytes:
         f"{h['id']}|{h['initiator_id']}|{h['recipient_id']}|"
         f"{h['prekey_id']}|"
     ).encode() + binding
+
 
 def publish_prekey(client, owner):
     """Génère une PreKey ML-KEM et publie sa partie publique."""
@@ -129,3 +132,47 @@ def complete_handshake(client, alice, bob):
         alice_key=alice_key,
         bob_key=bob_key,
     )
+
+
+def make_channel(session, alice, bob):
+    """Les quatre extrémités des deux chaînes (une par sens)."""
+    hs = session.handshake_id
+
+    a2b_alice, b2a_alice = derive_chains(session.alice_key, hs)
+    a2b_bob, b2a_bob = derive_chains(session.bob_key, hs)
+
+    return SimpleNamespace(
+        alice_send=RatchetChain(a2b_alice, alice.id, bob.id, hs),
+        bob_recv=RatchetChain(a2b_bob, alice.id, bob.id, hs),
+        bob_send=RatchetChain(b2a_bob, bob.id, alice.id, hs),
+        alice_recv=RatchetChain(b2a_alice, bob.id, alice.id, hs),
+    )
+
+
+def send_message(client, sender, recipient, handshake_id, chain, plaintext):
+    """Chiffre `plaintext` (bytes) avec la chaîne et l'envoie au serveur."""
+    counter = chain.counter
+    wire = chain.encrypt(plaintext)
+    return client.post(
+        "/api/messages",
+        headers=sender.headers,
+        json={
+            "recipient_id": recipient.id,
+            "handshake_id": handshake_id,
+            "ciphertext": b64(wire),
+            "counter": counter,
+        },
+    )
+
+
+def fetch_messages(client, me, other):
+    """Messages reçus de `other` (dicts du serveur), dans l'ordre des compteurs."""
+    r = client.get("/api/messages", headers=me.headers)
+    assert r.status_code == 200, r.get_data(as_text=True)
+
+    mine = [
+        m for m in r.get_json()["messages"]
+        if m["recipient_id"] == me.id and m["sender_id"] == other.id
+    ]
+    mine.sort(key=lambda m: m["counter"])
+    return mine

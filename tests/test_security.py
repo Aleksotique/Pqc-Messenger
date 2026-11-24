@@ -1,7 +1,12 @@
 import pytest
 
-from helpers import publish_prekey, initiate_handshake, complete_handshake
-from app.services.pfs_service import encrypt_session_message
+from helpers import (
+    publish_prekey,
+    initiate_handshake,
+    complete_handshake,
+    make_channel,
+    send_message,
+)
 
 
 @pytest.mark.parametrize("method, url", [
@@ -30,17 +35,20 @@ def test_tiers_ne_voit_pas_les_messages_des_autres(
     client, alice, bob, mallory
 ):
     session = complete_handshake(client, alice, bob)
-    client.post(
-        "/api/messages",
-        headers=alice.headers,
-        json={
-            "recipient_id": bob.id,
-            "handshake_id": session.handshake_id,
-            "ciphertext": encrypt_session_message("secret", session.alice_key),
-            "counter": 0,
-        },
+    ch = make_channel(session, alice, bob)
+
+    r = send_message(
+        client, alice, bob, session.handshake_id, ch.alice_send, b"secret"
     )
+    assert r.status_code == 201, r.get_data(as_text=True)
 
     r = client.get("/api/messages", headers=mallory.headers)
     assert r.status_code == 200
     assert r.get_json()["messages"] == []
+
+
+def test_ancien_chiffrement_a_cle_unique_supprime():
+    import app.services.pfs_service as pfs
+
+    assert not hasattr(pfs, "encrypt_session_message")
+    assert not hasattr(pfs, "decrypt_session_message")

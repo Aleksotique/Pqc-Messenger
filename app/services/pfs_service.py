@@ -1,9 +1,5 @@
-import base64
-import os
-
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.services.pqc_service import (
     generate_mlkem_keypair,
@@ -11,8 +7,7 @@ from app.services.pqc_service import (
     decapsulate,
 )
 
-AES_KEY_SIZE = 32
-NONCE_SIZE = 12
+SESSION_KEY_SIZE = 32
 
 
 def generate_ephemeral_keypair():
@@ -73,73 +68,22 @@ def recover_ephemeral_secret(
     )
 
 
-def derive_session_key(s1: bytes, s2: bytes, context: bytes) -> bytes:
+def derive_session_key(
+    prekey_secret: bytes,
+    ephemeral_secret: bytes,
+    context: bytes,
+) -> bytes:
     """
-    Dérive la clé de session en liant explicitement le contexte
-    du handshake (identifiants, clés publiques, ciphertexts).
+    Combine les deux secrets ML-KEM puis dérive la clé de session
+    avec HKDF-SHA256, en liant explicitement le contexte du handshake
+    (identifiants, clés publiques, ciphertexts).
+
+    Cette clé n'est PAS utilisée directement pour chiffrer des messages :
+    elle alimente le ratchet (voir ratchet_service.py).
     """
     return HKDF(
         algorithm=hashes.SHA256(),
-        length=32,
+        length=SESSION_KEY_SIZE,
         salt=None,
         info=b"pqc-messenger/session/v2|" + context,
-    ).derive(s1 + s2)
-
-
-def encrypt_session_message(
-    message: str,
-    session_key: bytes,
-) -> str:
-    if len(session_key) != AES_KEY_SIZE:
-        raise ValueError(
-            "La clé de session doit faire 32 octets"
-        )
-
-    nonce = os.urandom(NONCE_SIZE)
-
-    aesgcm = AESGCM(session_key)
-
-    ciphertext = aesgcm.encrypt(
-        nonce,
-        message.encode("utf-8"),
-        None,
-    )
-
-    encrypted_data = nonce + ciphertext
-
-    return base64.b64encode(
-        encrypted_data
-    ).decode("utf-8")
-
-
-def decrypt_session_message(
-    encrypted_message: str,
-    session_key: bytes,
-) -> str:
-    if len(session_key) != AES_KEY_SIZE:
-        raise ValueError(
-            "La clé de session doit faire 32 octets"
-        )
-
-    encrypted_data = base64.b64decode(
-        encrypted_message,
-        validate=True,
-    )
-
-    if len(encrypted_data) < NONCE_SIZE:
-        raise ValueError(
-            "Ciphertext invalide"
-        )
-
-    nonce = encrypted_data[:NONCE_SIZE]
-    ciphertext = encrypted_data[NONCE_SIZE:]
-
-    aesgcm = AESGCM(session_key)
-
-    plaintext = aesgcm.decrypt(
-        nonce,
-        ciphertext,
-        None,
-    )
-
-    return plaintext.decode("utf-8")
+    ).derive(prekey_secret + ephemeral_secret)

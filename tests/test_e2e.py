@@ -1,52 +1,44 @@
 from sqlalchemy import text
 
 from app import db
-from app.services.pfs_service import (
-    encrypt_session_message,
-    decrypt_session_message,
+from helpers import (
+    complete_handshake,
+    make_channel,
+    send_message,
+    fetch_messages,
+    unb64,
 )
-from helpers import complete_handshake
 
 PLAINTEXT = "Bonjour Bob, ceci est un vrai message E2E ML-KEM-768 !"
 
 
-def send_message(client, alice, bob, session, ciphertext):
-    return client.post(
-        "/api/messages",
-        headers=alice.headers,
-        json={
-            "recipient_id": bob.id,
-            "handshake_id": session.handshake_id,
-            "ciphertext": ciphertext,
-            "counter": 0,
-        },
-    )
-
-
 def test_echange_complet_alice_bob(client, alice, bob):
     session = complete_handshake(client, alice, bob)
+    ch = make_channel(session, alice, bob)
 
-    ciphertext = encrypt_session_message(PLAINTEXT, session.alice_key)
-    r = send_message(client, alice, bob, session, ciphertext)
-    assert r.status_code == 201, r.get_data(as_text=True)
-    message_id = r.get_json()["id"]
-
-    r = client.get("/api/messages", headers=bob.headers)
-    assert r.status_code == 200
-    message = next(
-        m for m in r.get_json()["messages"] if m["id"] == message_id
+    r = send_message(
+        client, alice, bob, session.handshake_id,
+        ch.alice_send, PLAINTEXT.encode("utf-8"),
     )
+    assert r.status_code == 201, r.get_data(as_text=True)
+
+    [message] = fetch_messages(client, bob, alice)
 
     assert message["handshake_id"] == session.handshake_id
-    assert decrypt_session_message(
-        message["ciphertext"], session.bob_key
-    ) == PLAINTEXT
+    assert message["counter"] == 0
+
+    decrypted = ch.bob_recv.decrypt(unb64(message["ciphertext"]))
+    assert decrypted.decode("utf-8") == PLAINTEXT
 
 
 def test_le_serveur_ne_stocke_jamais_le_clair(app, client, alice, bob):
     session = complete_handshake(client, alice, bob)
-    ciphertext = encrypt_session_message(PLAINTEXT, session.alice_key)
-    send_message(client, alice, bob, session, ciphertext)
+    ch = make_channel(session, alice, bob)
+
+    send_message(
+        client, alice, bob, session.handshake_id,
+        ch.alice_send, PLAINTEXT.encode("utf-8"),
+    )
 
     with app.app_context():
         rows = db.session.execute(text("SELECT * FROM messages")).fetchall()
