@@ -5,12 +5,16 @@ from flask_restful import Resource, reqparse
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from app import db
-from app.models.handshake import Handshake
+from app.models.handshake import Handshake, HANDSHAKE_TTL
 from app.models.prekey import PreKey
 
 
 MLKEM_PUBLIC_KEY_SIZE = 1184
 MLKEM_CIPHERTEXT_SIZE = 1088
+
+
+def _now():
+    return datetime.now(timezone.utc)
 
 
 class HandshakeListResource(Resource):
@@ -96,10 +100,14 @@ class HandshakeListResource(Resource):
             )
 
             if existing_handshake:
-                db.session.rollback()
-                return {
-                    "message": "Cette PreKey est déjà réservée par un handshake en attente"
-                }, 409
+                if existing_handshake.expires_at > _now():
+                    db.session.rollback()
+                    return {
+                        "message": "Cette PreKey est déjà réservée par un handshake en attente"
+                    }, 409
+
+                # Réservation expirée : la PreKey est de nouveau disponible
+                existing_handshake.status = "expired"
 
             # -----------------------------------------------------
             # Création du handshake
@@ -113,6 +121,7 @@ class HandshakeListResource(Resource):
                 prekey_ciphertext=data["prekey_ciphertext"],
                 ephemeral_ciphertext=None,
                 status="pending",
+                expires_at=_now() + HANDSHAKE_TTL,
             )
 
             db.session.add(handshake)
@@ -125,19 +134,21 @@ class HandshakeListResource(Resource):
         return {
             "message": "Handshake créé",
             "id": handshake.id,
-            "status": handshake.status
+            "status": handshake.status,
+            "expires_at": handshake.expires_at.isoformat(),
         }, 201
 
     @jwt_required()
     def get(self):
         """
-        Bob récupère les handshakes en attente.
+        Bob récupère les handshakes en attente (non expirés).
         """
         user_id = int(get_jwt_identity())
 
-        handshakes = Handshake.query.filter_by(
-            recipient_id=user_id,
-            status="pending",
+        handshakes = Handshake.query.filter(
+            Handshake.recipient_id == user_id,
+            Handshake.status == "pending",
+            Handshake.expires_at > _now(),
         ).order_by(
             Handshake.created_at.asc()
         ).all()
@@ -154,6 +165,7 @@ class HandshakeListResource(Resource):
                     "ephemeral_ciphertext": handshake.ephemeral_ciphertext,
                     "status": handshake.status,
                     "created_at": handshake.created_at.isoformat(),
+                    "expires_at": handshake.expires_at.isoformat(),
                 }
                 for handshake in handshakes
             ]
@@ -207,6 +219,13 @@ class HandshakeResponseResource(Resource):
             return {
                 "message": "Handshake introuvable ou déjà traité"
             }, 404
+
+        if handshake.expires_at <= _now():
+            handshake.status = "expired"
+            db.session.commit()
+            return {
+                "message": "Handshake expiré"
+            }, 410
 
         # ---------------------------------------------------------
         # Validation Base64
@@ -285,7 +304,7 @@ class HandshakeResponseResource(Resource):
 
             # La PreKey devient définitivement consommée.
             prekey.used = True
-            prekey.used_at = datetime.now(timezone.utc)
+            prekey.used_at = _now()
 
             db.session.commit()
 
@@ -298,6 +317,7 @@ class HandshakeResponseResource(Resource):
             "handshake_id": handshake.id,
             "status": handshake.status,
         }, 200
+
 
 class HandshakeResource(Resource):
 
@@ -322,6 +342,10 @@ class HandshakeResource(Resource):
                 "message": "Handshake introuvable"
             }, 404
 
+        status = handshake.status
+        if status == "pending" and handshake.expires_at <= _now():
+            status = "expired"
+
         return {
             "id": handshake.id,
             "initiator_id": handshake.initiator_id,
@@ -330,6 +354,7 @@ class HandshakeResource(Resource):
             "ephemeral_public_key": handshake.ephemeral_public_key,
             "prekey_ciphertext": handshake.prekey_ciphertext,
             "ephemeral_ciphertext": handshake.ephemeral_ciphertext,
-            "status": handshake.status,
+            "status": status,
             "created_at": handshake.created_at.isoformat(),
+            "expires_at": handshake.expires_at.isoformat(),
         }, 200

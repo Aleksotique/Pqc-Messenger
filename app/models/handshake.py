@@ -1,6 +1,12 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app import db
+
+HANDSHAKE_TTL = timedelta(minutes=10)
+
+
+def _default_expiry():
+    return datetime.now(timezone.utc) + HANDSHAKE_TTL
 
 
 class Handshake(db.Model):
@@ -53,6 +59,12 @@ class Handshake(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+
+    expires_at = db.Column(
+        db.DateTime(timezone=True),
+        default=_default_expiry,
         nullable=False
     )
 
