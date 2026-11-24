@@ -9,13 +9,13 @@ from sqlalchemy import text
 TEST_DB_URL = os.getenv(
     "TEST_DATABASE_URL",
     "postgresql+psycopg://pqc_user:pqc_dev_password"
-    "@localhost:5432/pqc_messenger_test",
+    "@127.0.0.1:5432/pqc_messenger_test?connect_timeout=10",
 )
 
 # Garde-fou : ne jamais lancer les tests (TRUNCATE) sur la vraie base.
-assert TEST_DB_URL.rsplit("/", 1)[-1].endswith("_test"), (
-    "La base de test doit se terminer par _test"
-)
+_db_name = TEST_DB_URL.rsplit("/", 1)[-1].split("?")[0]
+assert _db_name.endswith("_test"), "La base de test doit se terminer par _test"
+
 
 # Avant l'import de l'app : load_dotenv() ne remplace pas
 # une variable d'environnement déjà définie.

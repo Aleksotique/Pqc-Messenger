@@ -58,14 +58,20 @@ class MessageListResource(Resource):
                 "message": "Handshake introuvable"
             }, 404
 
-        # Seul l'initiateur peut envoyer le message
-        if handshake.initiator_id != sender_id:
+        # Seuls les deux participants du handshake peuvent écrire
+        if sender_id not in (handshake.initiator_id, handshake.recipient_id):
             return {
-                "message": "L'utilisateur n'est pas l'initiateur du handshake"
+                "message": "L'utilisateur ne participe pas à ce handshake"
             }, 403
 
-        # Le destinataire doit correspondre au handshake
-        if handshake.recipient_id != recipient_id:
+        # Le destinataire doit être l'autre participant
+        expected_recipient_id = (
+            handshake.recipient_id
+            if sender_id == handshake.initiator_id
+            else handshake.initiator_id
+        )
+
+        if recipient_id != expected_recipient_id:
             return {
                 "message": "Destinataire incompatible avec le handshake"
             }, 400
@@ -124,6 +130,7 @@ class MessageListResource(Resource):
                     "recipient_id": message.recipient_id,
                     "handshake_id": message.handshake_id,
                     "ciphertext": message.ciphertext,
+                    "counter": message.counter,
                     "created_at": message.created_at.isoformat(),
                 }
                 for message in messages
