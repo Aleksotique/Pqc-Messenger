@@ -99,3 +99,125 @@ session. Un handshake non terminé expire au bout de 10 minutes.
 - Révocation et refresh des JWT.
 
 Ces points doivent être ajoutés ou explicitement justifiés dans le rapport final.
+
+## Authentification des clés : ML-DSA-65
+
+### Menace couverte
+
+Le serveur stocke et distribue les clés publiques. Sans authentification, un
+serveur malveillant ou compromis (ou un attaquant sur le réseau, l'API étant en
+HTTP) peut remplacer la PreKey de Bob par la sienne : Alice encapsule alors vers
+une clé contrôlée par l'attaquant (attaque de l'homme du milieu).
+
+### Principe
+
+Chaque utilisateur possède une **clé d'identité ML-DSA-65** à long terme.
+ML-DSA-65 est de catégorie de sécurité NIST 3, comme ML-KEM-768.
+
+- La clé secrète d'identité est générée à la création du keystore et ne le
+  quitte jamais : le keystore signe lui-même (`Keystore.sign`).
+- La clé publique est publiée une seule fois sur le serveur.
+- Bob **signe chaque PreKey** ; Alice **signe chaque handshake**.
+
+La vérification qui protège réellement les utilisateurs est faite **par le
+client**. Le serveur vérifie aussi les signatures, mais uniquement pour rejeter
+tôt les données invalides : il ne fait pas partie de la base de confiance.
+
+### Messages signés (séparation de domaine)
+
+On ne signe jamais une donnée seule, mais un message structuré dont chaque
+champ a une taille fixe (aucune ambiguïté de concaténation). Les fonctions
+`prekey_signature_message` et `handshake_signature_message`
+(`app/services/pqc_service.py`) sont utilisées à la fois par le signataire et
+par le vérificateur.
+
+**PreKey** (signée par son propriétaire) :
+
+| Champ | Taille |
+|---|---|
+| `pqc-messenger/prekey/ml-kem-768/v1` | 34 octets |
+| `user_id` du propriétaire | 8 octets (big-endian) |
+| clé publique ML-KEM-768 | 1184 octets |
+
+**Handshake** (signé par l'initiateur) :
+
+| Champ | Taille |
+|---|---|
+| `pqc-messenger/handshake/ml-kem-768/v1` | 37 octets |
+| `initiator_id` | 8 octets |
+| `recipient_id` | 8 octets |
+| `prekey_id` | 8 octets |
+| clé publique éphémère ML-KEM-768 | 1184 octets |
+| `prekey_ciphertext` ML-KEM-768 | 1088 octets |
+
+Ce que chaque élément empêche :
+
+- **Libellé distinct** : une signature de PreKey ne peut pas être présentée
+  comme une signature de handshake, et inversement.
+- **Identifiants de compte** : une signature n'est valable que pour le compte
+  et le destinataire prévus.
+- **`prekey_ciphertext` et clé éphémère** : tout ce qui sert au calcul de la
+  clé de session est signé ; le serveur ne peut pas en substituer une partie
+  en conservant la signature.
+
+### Confiance dans la clé d'identité : TOFU
+
+La signature ne suffit pas seule : si le serveur remplace **aussi** la clé
+d'identité de Bob, il peut signer une fausse PreKey de façon cohérente.
+
+Le client applique donc le principe *Trust On First Use* (comme
+`~/.ssh/known_hosts`) :
+
+- au premier contact, la clé d'identité du correspondant est épinglée dans le
+  keystore chiffré (`pin_identity`) ;
+- aux contacts suivants, la clé servie par le serveur est comparée à la clé
+  épinglée (`known_identity`) ;
+- **tout changement de clé est traité comme suspect** : la conversation est
+  bloquée jusqu'à une vérification manuelle, après laquelle seulement la clé
+  est remplacée (`replace_identity`, distincte de `pin_identity` pour qu'aucun
+  écrasement ne soit silencieux).
+
+Côté serveur, une clé d'identité publiée **ne peut pas être remplacée**
+(`POST /api/identity` → `409 Conflict` ; republier la même clé → `200`).
+
+### Keystore (format v2)
+
+Le contenu chiffré du keystore contient désormais :
+
+- `identity` : algorithme, clé publique et clé secrète ML-DSA du propriétaire ;
+- `prekeys` : clés privées ML-KEM des PreKeys publiées ;
+- `known_identities` : clés d'identité épinglées, indexées par `user_id`.
+
+Les keystores au format v1 ne sont pas migrés (projet en développement) : ils
+doivent être recréés.
+
+### Tests
+
+| Fichier | Ce qui est démontré |
+|---|---|
+| `tests/test_mldsa.py` | primitives ; messages signés déterministes et liés au compte |
+| `tests/test_keystore.py` | identité persistée ; épinglage sans écrasement silencieux |
+| `tests/test_identity.py` | identité non remplaçable côté serveur |
+| `tests/test_prekey_signature.py` | PreKey substituée détectée ; identité substituée détectée par TOFU |
+| `tests/test_handshake_signature.py` | handshake modifié ou fabriqué par le serveur détecté |
+
+### Limites connues
+
+- **Premier contact** : si le serveur substitue la clé d'identité *avant* le
+  premier contact, Alice épingle la mauvaise clé. Seule une comparaison
+  d'empreintes hors serveur (en personne, par téléphone) le détecte.
+  L'affichage des empreintes n'est pas encore implémenté.
+- **Client** : la logique de vérification et de TOFU est implémentée dans le
+  keystore et exercée par les tests, mais il n'existe pas encore de client en
+  ligne de commande qui l'applique en usage réel.
+- **Perte du keystore** : elle entraîne la perte de l'identité ; les
+  correspondants verront un changement de clé.
+- **Identifiant de PreKey non signé** : il est attribué par le serveur après
+  l'envoi. Le serveur peut resservir une PreKey déjà consommée, ce qui fait
+  échouer le handshake (déni de service), sans fuite de messages.
+- **Routes héritées** : `POST /api/keys` permet toujours de remplacer la clé
+  ML-KEM longue durée, `GET /api/prekeys` renvoie la PreKey de n'importe quel
+  utilisateur, et la route de consommation des PreKeys reste exposée. Elles ne
+  participent pas au protocole signé et devraient être supprimées.
+- **Transport** : l'API tourne en HTTP. Les signatures protègent l'intégrité
+  des clés, mais pas les métadonnées ni les jetons JWT.

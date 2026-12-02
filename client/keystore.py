@@ -41,7 +41,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from app.services.pqc_service import ML_DSA_ALGORITHM, ML_DSA_PUBLIC_KEY_LENGTH, generate_mldsa_keypair
+from app.services.pqc_service import ML_DSA_ALGORITHM, ML_DSA_PUBLIC_KEY_SIZE, generate_mldsa_keypair
 from app.services.pqc_service import sign as mldsa_sign
 
 FORMAT_VERSION = 2
@@ -305,7 +305,7 @@ class Keystore:
         if key in self._known_identities:
             raise KeystoreError("Le contact existe déjà dans le keystore")
 
-        if len(bytes(public_key)) !=  ML_DSA_PUBLIC_KEY_LENGTH:
+        if len(bytes(public_key)) !=  ML_DSA_PUBLIC_KEY_SIZE:
             raise KeystoreError("La clé ML-DSA n'a pas la bonne longueur")
 
         self._known_identities[key] = {
@@ -329,7 +329,7 @@ class Keystore:
         if key not in self._known_identities:
             raise KeystoreError("Le contact n'existe pas dans le keystore")
 
-        if len(bytes(public_key)) !=  ML_DSA_PUBLIC_KEY_LENGTH:
+        if len(bytes(public_key)) !=  ML_DSA_PUBLIC_KEY_SIZE:
             raise KeystoreError("La clé ML-DSA n'a pas la bonne longueur")
 
         old_identity = self._known_identities[key]

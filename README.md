@@ -101,3 +101,7 @@ Ce projet est un prototype académique. Il n'est pas prévu pour la production.
 Les limites connues (PFS au niveau du message, authentification des clés,
 stockage des clés privées, métadonnées) sont listées dans
 [docs/SECURITY.md](docs/SECURITY.md#5-limites-connues).
+
+## Fonctionnalités
+
+Authentification des clés par signature ML-DSA-65 (PreKeys et handshakes), avec épinglage des identités (TOFU)
