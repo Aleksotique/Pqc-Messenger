@@ -12,6 +12,12 @@ from app.services.pfs_service import (
     derive_session_key,
 )
 from app.services.ratchet_service import RatchetChain, derive_chains
+from app.services.pqc_service import (
+    generate_mldsa_keypair,
+    prekey_signature_message,
+    sign,
+    verify,
+)
 
 
 def b64(data: bytes) -> str:
@@ -36,14 +42,39 @@ def session_context(h: dict) -> bytes:
     ).encode() + binding
 
 
+
+def ensure_identity(client, user):
+    """Publie l'identité ML-DSA de `user` si ce n'est pas déjà fait."""
+    if getattr(user, "identity_secret_key", None) is not None:
+        return
+
+    public_key, secret_key = generate_mldsa_keypair()
+
+    r = client.post(
+        "/api/identity",
+        headers=user.headers,
+        json={"public_key": b64(public_key)},
+    )
+    assert r.status_code == 201, r.get_data(as_text=True)
+
+    user.identity_public_key = public_key
+    user.identity_secret_key = secret_key
+
+
 def publish_prekey(client, owner):
-    """Génère une PreKey ML-KEM et publie sa partie publique."""
+    """Génère une PreKey ML-KEM, la signe et publie sa partie publique."""
+    ensure_identity(client, owner)
+
     public, private = generate_mlkem_keypair()
+    signature = sign(
+        owner.identity_secret_key,
+        prekey_signature_message(owner.id, public),
+    )
 
     r = client.post(
         "/api/prekeys",
         headers=owner.headers,
-        json={"public_key": b64(public)},
+        json={"public_key": b64(public), "signature": b64(signature)},
     )
     assert r.status_code == 201, r.get_data(as_text=True)
 
@@ -77,7 +108,19 @@ def complete_handshake(client, alice, bob):
         f"/api/prekeys/{bob.id}/{prekey_id}", headers=alice.headers
     )
     assert r.status_code == 200, r.get_data(as_text=True)
-    prekey_public = unb64(r.get_json()["public_key"])
+    prekey = r.get_json()
+    prekey_public = unb64(prekey["public_key"])
+
+    # Alice récupère la clé d'identité de Bob et vérifie la signature
+    r = client.get(f"/api/identity/{bob.id}", headers=alice.headers)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    bob_identity = unb64(r.get_json()["identity_public_key"])
+
+    verify(
+        bob_identity,
+        prekey_signature_message(bob.id, prekey_public),
+        unb64(prekey["signature"]),
+    )
 
     # Alice crée le handshake
     r, alice_eph_private, alice_s1 = initiate_handshake(
