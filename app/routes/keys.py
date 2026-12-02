@@ -41,7 +41,7 @@ class MyPublicKeyResource(Resource):
 
         user_id = int(get_jwt_identity())
 
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
 
         if not user:
             return {
@@ -63,7 +63,7 @@ class UserPublicKeyResource(Resource):
     @jwt_required()
     def get(self, user_id):
 
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
 
         if not user:
             return {
@@ -135,7 +135,7 @@ class UserIdentityKeyResource(Resource):
     @jwt_required()
     def get(self, user_id):
         """Renvoie la clé publique d'identité ML-DSA d'un utilisateur."""
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
 
         if not user:
             return {"message": "Utilisateur introuvable"}, 404
