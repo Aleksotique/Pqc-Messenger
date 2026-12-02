@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 ML_KEM_ALGORITHM = "ML-KEM-768"
 ML_DSA_ALGORITHM = "ML-DSA-65" # Même niveau de sécurité que ML-KEM-768
-ML_DSA_PUBLIC_KEY_LENGTH = 1952 # octets
+ML_DSA_PUBLIC_KEY_SIZE = 1952 # octets
 PREKEY_SIGNATURE_LABEL = b"pqc-messenger/prekey/ml-kem-768/v1"
 MLKEM_PUBLIC_KEY_SIZE = 1184
 AES_KEY_SIZE = 32

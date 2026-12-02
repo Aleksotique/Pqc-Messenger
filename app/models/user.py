@@ -24,7 +24,7 @@ class User(db.Model):
         db.String(255),
         nullable=False
     )
-    
+
     mlkem_public_key = db.Column(
         db.Text,
         nullable=True
@@ -34,6 +34,11 @@ class User(db.Model):
         db.Integer,
         nullable=False,
         default=1
+    )
+
+    identity_public_key= db.Column(
+        db.Text,
+        nullable=True
     )
 
     created_at = db.Column(

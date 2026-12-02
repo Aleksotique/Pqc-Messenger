@@ -81,7 +81,9 @@ def create_app(config: dict | None = None):
     from app.routes.messages import MessageListResource
     from app.routes.keys import (
         MyPublicKeyResource,
-        UserPublicKeyResource
+        UserPublicKeyResource,
+        MyIdentityKeyResource,
+        UserIdentityKeyResource
     )
     from app.routes.prekeys import (
         PreKeyListResource,
@@ -102,6 +104,8 @@ def create_app(config: dict | None = None):
     api.add_resource(MessageListResource, "/api/messages")
     api.add_resource(MyPublicKeyResource, "/api/keys/me")
     api.add_resource(UserPublicKeyResource, "/api/keys/<int:user_id>")
+    api.add_resource(MyIdentityKeyResource, "/api/identity")
+    api.add_resource(UserIdentityKeyResource, "/api/identity/<int:user_id>")
     api.add_resource(PreKeyListResource, "/api/prekeys")
     api.add_resource(UserPreKeyResource, "/api/prekeys/<int:user_id>")
     api.add_resource(
