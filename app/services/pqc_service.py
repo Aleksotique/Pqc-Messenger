@@ -9,8 +9,12 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 ML_KEM_ALGORITHM = "ML-KEM-768"
+ML_DSA_ALGORITHM = "ML-DSA-65" # Même niveau de sécurité que ML-KEM-768
 AES_KEY_SIZE = 32
 AES_NONCE_SIZE = 12
+
+class InvalidSignature(Exception):
+    """Signature ML-DSA invalide"""
 
 
 def generate_mlkem_keypair():
@@ -56,6 +60,40 @@ def decapsulate(secret_key: bytes, kem_ciphertext: bytes):
     shared_secret = kem.decap_secret(kem_ciphertext)
 
     return shared_secret
+
+
+def generate_mldsa_keypair():
+    """
+    Génère une paire de clés ML-DSA-65.
+
+    Retourne :
+        public_key : clé publique
+        secret_key : clé privée
+    """
+    dsa = oqs.Signature(ML_DSA_ALGORITHM)
+
+    public_key = dsa.generate_keypair()
+    secret_key = dsa.export_secret_key()
+
+    return public_key, secret_key
+
+def sign(secret_key: bytes, message: bytes) -> bytes:
+    """
+    Signe un message avec la clé plublique fournie
+
+    Retourne :
+        La signature du message
+    """
+    return oqs.Signature(ML_DSA_ALGORITHM, secret_key=secret_key).sign(message)
+
+def verify(public_key: bytes, message: bytes, signature: bytes) -> None:
+    """
+    Vérifie la signature d'un message avec la clé publique fournie.
+    Lève une Exception : InvalidSignature si la signature ne correspond
+    pas à la signature obtenu avec la clé publique fournie. Sinon ne renvoi rien
+    """
+    if not oqs.Signature(ML_DSA_ALGORITHM).verify(message, signature, public_key):
+        raise InvalidSignature
 
 
 def derive_aes_key(shared_secret: bytes) -> bytes:
