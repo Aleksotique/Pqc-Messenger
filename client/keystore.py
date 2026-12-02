@@ -19,6 +19,9 @@ Format du fichier :
 Les paramètres (version, n, r, p, sel) sont authentifiés comme AAD : les
 modifier fait échouer le déchiffrement.
 
+Stocke aussi l'identité du propriétaire (clé publique et privé ML-DSA) et
+celles des utilisateurs avec qui le propriétaire a été en contact.
+
 Limites connues :
 - Python ne permet pas d'effacer proprement les octets d'une clé en mémoire.
 - Après `pop_prekey`, le fichier est réécrit sans la clé, mais l'ancien
@@ -38,7 +41,9 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-FORMAT_VERSION = 1
+from app.services.pqc_service import ML_DSA_ALGORITHM, generate_mldsa_keypair
+
+FORMAT_VERSION = 2
 
 SCRYPT_N = 2 ** 15
 SCRYPT_R = 8
@@ -100,12 +105,14 @@ def _aad(n: int, salt: bytes) -> bytes:
 class Keystore:
     """Ne pas instancier directement : utiliser create, open ou open_or_create."""
 
-    def __init__(self, path: Path, key: bytes, salt: bytes, n: int, prekeys: dict):
+    def __init__(self, path: Path, key: bytes, salt: bytes, n: int, prekeys: dict, identity: dict, known_identities: dict):
         self._path = path
         self._key = key
         self._salt = salt
         self._n = n
-        self._prekeys = prekeys  # {"id serveur": clé privée (bytes)}
+        self._prekeys = prekeys                    # {"id serveur": clé privée (bytes)}
+        self._identity = identity                  # {"algorithm": str, "public_key": bytes, "secret_key": bytes}
+        self._known_identities = known_identities  # {"user_id": {"algorithm": str, "public_key": bytes}}
 
     # ------------------------------------------------------------
     # Création / ouverture
@@ -120,10 +127,13 @@ class Keystore:
         if path.exists():
             raise KeystoreError(f"Le keystore existe déjà : {path}")
 
+        mldsa_pk, mldsa_sk = generate_mldsa_keypair()
+        identity = { "algorithm": ML_DSA_ALGORITHM, "public_key": mldsa_pk, "secret_key": mldsa_sk }
+
         salt = os.urandom(SALT_SIZE)
         key = _derive_key(secret, salt, scrypt_n)
 
-        keystore = cls(path, key, salt, scrypt_n, {})
+        keystore = cls(path, key, salt, scrypt_n, {}, identity, {})
         keystore._save()
         return keystore
 
@@ -176,10 +186,22 @@ class Keystore:
                 str(int(prekey_id)): _unb64(value)
                 for prekey_id, value in payload["prekeys"].items()
             }
+            identity = {
+                "algorithm": payload["identity"]["algorithm"],
+                "public_key": _unb64(payload["identity"]["public_key"]),
+                "secret_key": _unb64(payload["identity"]["secret_key"])
+            }
+            known_identities = {
+                str(int(user_id)): {"algorithm": contact["algorithm"], "public_key": _unb64(contact["public_key"])}
+                for user_id, contact in payload["known_identities"].items()
+            }
+
+            if identity["algorithm"] != ML_DSA_ALGORITHM:
+                raise KeystoreError("Algorithme d'identité non pris en charge")
         except (KeyError, TypeError, ValueError):
             raise KeystoreError("Contenu du keystore invalide") from None
 
-        return cls(path, key, salt, n, prekeys)
+        return cls(path, key, salt, n, prekeys, identity, known_identities)
 
     @classmethod
     def open_or_create(
@@ -256,8 +278,19 @@ class Keystore:
 
     def _save(self) -> None:
         payload = json.dumps(
-            {"prekeys": {k: _b64(v) for k, v in self._prekeys.items()}},
-            sort_keys=True,
+        {
+            "identity": {
+                "algorithm": self._identity["algorithm"],
+                "public_key": _b64(self._identity["public_key"]),
+                "secret_key": _b64(self._identity["secret_key"]),
+            },
+            "prekeys": {k: _b64(v) for k, v in self._prekeys.items()},
+            "known_identities": {
+                user_id: {"algorithm": contact["algorithm"], "public_key": _b64(contact["public_key"])}
+                for user_id, contact in self._known_identities.items()
+            },
+        },
+        sort_keys=True,
         ).encode("utf-8")
 
         nonce = os.urandom(NONCE_SIZE)
