@@ -11,6 +11,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 ML_KEM_ALGORITHM = "ML-KEM-768"
 ML_DSA_ALGORITHM = "ML-DSA-65" # Même niveau de sécurité que ML-KEM-768
 ML_DSA_PUBLIC_KEY_LENGTH = 1952 # octets
+PREKEY_SIGNATURE_LABEL = b"pqc-messenger/prekey/ml-kem-768/v1"
+MLKEM_PUBLIC_KEY_SIZE = 1184
 AES_KEY_SIZE = 32
 AES_NONCE_SIZE = 12
 
@@ -158,3 +160,21 @@ def decrypt_message(encrypted_message: str, aes_key: bytes) -> str:
     )
 
     return plaintext.decode("utf-8")
+
+def prekey_signature_message(user_id: int, prekey_public_key: bytes) -> bytes:
+    """
+    Construit le message que Bob signe pour une PreKey, et qu'Alice
+    reconstruit pour vérifier la signature.
+
+    Format : LIBELLÉ || user_id (8 octets, big-endian) || clé publique ML-KEM
+    Chaque partie a une taille fixe : aucune ambiguïté possible.
+    """
+    if not isinstance(user_id, int) or user_id <= 0:
+        raise ValueError("user_id invalide")
+
+    if len(prekey_public_key) != MLKEM_PUBLIC_KEY_SIZE:
+        raise ValueError("Clé publique ML-KEM-768 invalide")
+
+    user_id_bytes = user_id.to_bytes(8, "big")
+
+    return PREKEY_SIGNATURE_LABEL + user_id_bytes + bytes(prekey_public_key)
