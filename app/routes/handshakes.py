@@ -8,11 +8,15 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db, limiter
 from app.models.handshake import Handshake, HANDSHAKE_TTL
 from app.models.prekey import PreKey
-
-
-MLKEM_PUBLIC_KEY_SIZE = 1184
-MLKEM_CIPHERTEXT_SIZE = 1088
-
+from app.models.user import User
+from app.services.pqc_service import (
+    MLKEM_CIPHERTEXT_SIZE,
+    MLKEM_PUBLIC_KEY_SIZE,
+    ML_DSA_SIGNATURE_SIZE,
+    InvalidSignature,
+    handshake_signature_message,
+    verify,
+)
 
 def _now():
     return datetime.now(timezone.utc)
@@ -35,6 +39,7 @@ class HandshakeListResource(Resource):
         parser.add_argument("prekey_id", required=True, type=int)
         parser.add_argument("ephemeral_public_key", required=True, type=str)
         parser.add_argument("prekey_ciphertext", required=True, type=str)
+        parser.add_argument("signature", required=True, type=str)
 
         data = parser.parse_args()
 
@@ -60,6 +65,11 @@ class HandshakeListResource(Resource):
                 validate=True
             )
 
+            signature = base64.b64decode(
+                data["signature"],
+                validate=True
+            )
+
         except Exception:
             return {
                 "message": "Données cryptographiques Base64 invalides"
@@ -73,6 +83,42 @@ class HandshakeListResource(Resource):
         if len(prekey_ciphertext) != MLKEM_CIPHERTEXT_SIZE:
             return {
                 "message": "PreKey ciphertext ML-KEM-768 invalide"
+            }, 400
+
+        if len(signature) != ML_DSA_SIGNATURE_SIZE:
+            return {
+                "message": "Signature ML-DSA-65 invalide"
+            }, 400
+
+        initiator = db.session.get(User, initiator_id)
+
+        if not initiator or not initiator.identity_public_key:
+            return {
+                "message": "Publiez votre clé d'identité avant d'initier un handshake"
+            }, 409
+
+        try:
+            message = handshake_signature_message(
+                initiator_id,
+                data["recipient_id"],
+                data["prekey_id"],
+                ephemeral_public_key,
+                prekey_ciphertext,
+            )
+        except ValueError:
+            return {
+                "message": "Handshake invalide"
+            }, 400
+
+        try:
+            verify(
+                base64.b64decode(initiator.identity_public_key),
+                message,
+                signature,
+            )
+        except InvalidSignature:
+            return {
+                "message": "Signature du handshake invalide"
             }, 400
 
         # ---------------------------------------------------------
@@ -126,8 +172,9 @@ class HandshakeListResource(Resource):
                 initiator_id=initiator_id,
                 recipient_id=data["recipient_id"],
                 prekey_id=prekey.id,
-                ephemeral_public_key=data["ephemeral_public_key"],
-                prekey_ciphertext=data["prekey_ciphertext"],
+                ephemeral_public_key=base64.b64encode(ephemeral_public_key).decode("ascii"),
+                prekey_ciphertext=base64.b64encode(prekey_ciphertext).decode("ascii"),
+                signature=base64.b64encode(signature).decode("ascii"),
                 ephemeral_ciphertext=None,
                 status="pending",
                 expires_at=_now() + HANDSHAKE_TTL,
@@ -171,6 +218,7 @@ class HandshakeListResource(Resource):
                     "prekey_id": handshake.prekey_id,
                     "ephemeral_public_key": handshake.ephemeral_public_key,
                     "prekey_ciphertext": handshake.prekey_ciphertext,
+                    "signature": handshake.signature,
                     "ephemeral_ciphertext": handshake.ephemeral_ciphertext,
                     "status": handshake.status,
                     "created_at": handshake.created_at.isoformat(),
@@ -362,6 +410,7 @@ class HandshakeResource(Resource):
             "prekey_id": handshake.prekey_id,
             "ephemeral_public_key": handshake.ephemeral_public_key,
             "prekey_ciphertext": handshake.prekey_ciphertext,
+            "signature": handshake.signature,
             "ephemeral_ciphertext": handshake.ephemeral_ciphertext,
             "status": status,
             "created_at": handshake.created_at.isoformat(),

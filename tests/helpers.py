@@ -17,6 +17,7 @@ from app.services.pqc_service import (
     prekey_signature_message,
     sign,
     verify,
+    handshake_signature_message
 )
 
 
@@ -80,11 +81,19 @@ def publish_prekey(client, owner):
 
     return r.get_json()["id"], public, private
 
-
 def initiate_handshake(client, initiator, recipient, prekey_id, prekey_public):
     """Retourne (réponse HTTP, clé privée éphémère, S1)."""
+    ensure_identity(client, initiator)
+
     eph_public, eph_private = generate_ephemeral_keypair()
     prekey_ct, s1 = create_prekey_secret(prekey_public)
+
+    signature = sign(
+        initiator.identity_secret_key,
+        handshake_signature_message(
+            initiator.id, recipient.id, prekey_id, eph_public, prekey_ct
+        ),
+    )
 
     r = client.post(
         "/api/handshakes",
@@ -94,10 +103,10 @@ def initiate_handshake(client, initiator, recipient, prekey_id, prekey_public):
             "prekey_id": prekey_id,
             "ephemeral_public_key": b64(eph_public),
             "prekey_ciphertext": b64(prekey_ct),
+            "signature": b64(signature),
         },
     )
     return r, eph_private, s1
-
 
 def complete_handshake(client, alice, bob):
     """Handshake complet Alice -> Bob. Retourne les clés de session."""
@@ -134,6 +143,22 @@ def complete_handshake(client, alice, bob):
     assert r.status_code == 200, r.get_data(as_text=True)
     bob_handshake = next(
         h for h in r.get_json()["handshakes"] if h["id"] == handshake_id
+    )
+
+    r = client.get(f"/api/identity/{alice.id}", headers=bob.headers)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    alice_identity = unb64(r.get_json()["identity_public_key"])
+
+    verify(
+        alice_identity,
+        handshake_signature_message(
+            bob_handshake["initiator_id"],
+            bob_handshake["recipient_id"],
+            bob_handshake["prekey_id"],
+            unb64(bob_handshake["ephemeral_public_key"]),
+            unb64(bob_handshake["prekey_ciphertext"]),
+        ),
+        unb64(bob_handshake["signature"]),
     )
 
     bob_s1 = recover_prekey_secret(

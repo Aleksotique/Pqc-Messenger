@@ -56,6 +56,11 @@ class Handshake(db.Model):
         default="pending"
     )
 
+    signature = db.Column(
+        db.Text,
+        nullable=False
+    )
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
