@@ -13,7 +13,9 @@ ML_DSA_ALGORITHM = "ML-DSA-65" # Même niveau de sécurité que ML-KEM-768
 ML_DSA_PUBLIC_KEY_SIZE = 1952 # octets
 ML_DSA_SIGNATURE_SIZE = 3309
 ML_KEM_PUBLIC_KEY_SIZE = 1184
+MLKEM_CIPHERTEXT_SIZE = 1088
 PREKEY_SIGNATURE_LABEL = b"pqc-messenger/prekey/ml-kem-768/v1"
+HANDSHAKE_SIGNATURE_LABEL = b"pqc-messenger/handshake/ml-kem-768/v1"
 MLKEM_PUBLIC_KEY_SIZE = 1184
 AES_KEY_SIZE = 32
 AES_NONCE_SIZE = 12
@@ -180,3 +182,36 @@ def prekey_signature_message(user_id: int, prekey_public_key: bytes) -> bytes:
     user_id_bytes = user_id.to_bytes(8, "big")
 
     return PREKEY_SIGNATURE_LABEL + user_id_bytes + bytes(prekey_public_key)
+
+
+def handshake_signature_message(initiator_id, recipient_id, prekey_id, ephemeral_public_key, prekey_ciphertext):
+    """
+    Construit le message que Alice signe pour un handshake, et que Bob
+    reconstruit pour vérifier la signature.
+
+    Format : LIBELLÉ || initiator_id (8 octets, big-endian) ||
+    recipient_id (8 octets) || prekey_id (8 octets) ||
+    ephemeral_public_key (1184 octets, ML-KEM-768) || prekey_ciphertext (1088 octets, ML-KEM-768)
+    Chaque partie a une taille fixe : aucune ambiguïté possible.
+    """
+
+    if len(ephemeral_public_key) != MLKEM_PUBLIC_KEY_SIZE:
+        raise ValueError("Clé publique ML-KEM-768 invalide")
+
+    if len(prekey_ciphertext) != MLKEM_CIPHERTEXT_SIZE:
+        raise ValueError("Ciphertexte ML-KEM-768 invalide")
+
+    return (
+        HANDSHAKE_SIGNATURE_LABEL
+        + _encode_id(initiator_id, "initiator_id")
+        + _encode_id(recipient_id, "recipient_id")
+        + _encode_id(prekey_id, "prekey_id")
+        + bytes(ephemeral_public_key)
+        + bytes(prekey_ciphertext)
+    )
+
+def _encode_id(value: int, name: str) -> bytes:
+    """Contrôle un identifiant et l'encode sur 8 octets (big-endian)."""
+    if not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} invalide")
+    return value.to_bytes(8, "big")
