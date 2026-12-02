@@ -9,7 +9,7 @@ scrypt.
 Format du fichier :
 
     {
-      "version": 1,
+      "version": 2,
       "n": 32768, "r": 8, "p": 1,      paramètres scrypt
       "salt": "...",                    sel scrypt (base64)
       "nonce": "...",                   nonce AES-GCM (base64)
@@ -41,7 +41,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from app.services.pqc_service import ML_DSA_ALGORITHM, generate_mldsa_keypair
+from app.services.pqc_service import ML_DSA_ALGORITHM, ML_DSA_PUBLIC_KEY_LENGTH, generate_mldsa_keypair
+from app.services.pqc_service import sign as mldsa_sign
 
 FORMAT_VERSION = 2
 
@@ -271,6 +272,78 @@ class Keystore:
             raise
 
         return private_key
+
+    # ------------------------------------------------------------
+    # Identité
+    # ------------------------------------------------------------
+
+    def identity_public_key(self) -> bytes:
+        """Renvoi la clé publque du propriétaire du keystore"""
+        return self._identity["public_key"]
+
+    def sign(self, message: bytes) -> bytes:
+        """Renvoi la signature du message"""
+        return mldsa_sign(self._identity["secret_key"], message)
+
+    # ------------------------------------------------------------
+    # Contacts
+    # ------------------------------------------------------------
+
+    def known_identity(self, user_id) -> bytes | None:
+        """Renvoi la clé publique d'une personne connu None sinon"""
+        user = self._known_identities.get(str(int(user_id)))
+        if user is None: return None
+        return user.get("public_key")
+
+    def pin_identity(self, user_id, public_key: bytes) -> None:
+        """Enregistre la clé publique d'un nouveau contact"""
+        if not isinstance(public_key, (bytes, bytearray)) or not public_key:
+            raise KeystoreError("Clé ML-DSA invalide")
+
+        key = str(int(user_id))
+
+        if key in self._known_identities:
+            raise KeystoreError("Le contact existe déjà dans le keystore")
+
+        if len(bytes(public_key)) !=  ML_DSA_PUBLIC_KEY_LENGTH:
+            raise KeystoreError("La clé ML-DSA n'a pas la bonne longueur")
+
+        self._known_identities[key] = {
+            "algorithm": ML_DSA_ALGORITHM,
+            "public_key": bytes(public_key)
+        }
+
+        try:
+            self._save()
+        except BaseException:
+            del self._known_identities[key]
+            raise
+
+    def replace_identity(self, user_id, public_key: bytes) -> None:
+        """Remplace la clé publique d'un contact existant"""
+        if not isinstance(public_key, (bytes, bytearray)) or not public_key:
+            raise KeystoreError("Clé ML-DSA invalide")
+
+        key = str(int(user_id))
+
+        if key not in self._known_identities:
+            raise KeystoreError("Le contact n'existe pas dans le keystore")
+
+        if len(bytes(public_key)) !=  ML_DSA_PUBLIC_KEY_LENGTH:
+            raise KeystoreError("La clé ML-DSA n'a pas la bonne longueur")
+
+        old_identity = self._known_identities[key]
+
+        self._known_identities[key] = {
+            "algorithm": ML_DSA_ALGORITHM,
+            "public_key": bytes(public_key)
+        }
+
+        try:
+            self._save()
+        except BaseException:
+            self._known_identities[key] = old_identity
+            raise
 
     # ------------------------------------------------------------
     # Écriture

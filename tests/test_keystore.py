@@ -10,6 +10,8 @@ from client.keystore import (
     SCRYPT_N_MIN,
 )
 
+from app.services.pqc_service import generate_mldsa_keypair, verify
+
 PASSPHRASE = "correct horse battery staple"
 SECRET = bytes(range(256)) * 9   # 2304 octets, de la taille d'une clé privée
 
@@ -204,3 +206,129 @@ def test_open_or_create(path):
     second = Keystore.open_or_create(path, PASSPHRASE, **FAST)
 
     assert second.get_prekey(8) == SECRET
+
+# ------------------------------------------------------------
+# Identité ML-DSA
+# ------------------------------------------------------------
+
+MESSAGE = "message à signer".encode("utf-8")
+
+def _contact_key() -> bytes:
+    """Clé publique ML-DSA d'un contact fictif."""
+    public_key, _ = generate_mldsa_keypair()
+    return public_key
+
+
+def test_identite_generee_a_la_creation(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    public_key = keystore.identity_public_key()
+
+    assert isinstance(public_key, bytes)
+    assert len(public_key) == 1952  # ML-DSA-65
+
+
+def test_identite_persistee_apres_reouverture(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    reopened = Keystore.open(path, PASSPHRASE)
+
+    assert reopened.identity_public_key() == keystore.identity_public_key()
+
+
+def test_deux_keystores_ont_des_identites_differentes(tmp_path):
+    a = Keystore.create(tmp_path / "a.json", PASSPHRASE, **FAST)
+    b = Keystore.create(tmp_path / "b.json", PASSPHRASE, **FAST)
+
+    assert a.identity_public_key() != b.identity_public_key()
+
+
+def test_signature_verifiable_avec_la_cle_publique(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    signature = keystore.sign(MESSAGE)
+
+    # Ne lève pas d'exception si la signature est valide
+    verify(keystore.identity_public_key(), MESSAGE, signature)
+
+
+def test_signature_toujours_valide_apres_reouverture(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    public_key = keystore.identity_public_key()
+
+    signature = Keystore.open(path, PASSPHRASE).sign(MESSAGE)
+
+    verify(public_key, MESSAGE, signature)
+
+
+# ------------------------------------------------------------
+# Contacts
+# ------------------------------------------------------------
+
+def test_contact_inconnu_renvoie_none(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    assert keystore.known_identity(42) is None
+
+
+def test_pin_puis_known_identity(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    bob_key = _contact_key()
+
+    keystore.pin_identity(42, bob_key)
+
+    assert keystore.known_identity(42) == bob_key
+    assert Keystore.open(path, PASSPHRASE).known_identity(42) == bob_key
+
+
+def test_pin_deux_fois_refuse(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    original = _contact_key()
+    keystore.pin_identity(42, original)
+
+    with pytest.raises(KeystoreError):
+        keystore.pin_identity(42, _contact_key())
+
+    # La clé d'origine n'a pas été écrasée, ni en mémoire ni sur disque
+    assert keystore.known_identity(42) == original
+    assert Keystore.open(path, PASSPHRASE).known_identity(42) == original
+
+
+def test_replace_contact_inconnu_refuse(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    with pytest.raises(KeystoreError):
+        keystore.replace_identity(42, _contact_key())
+
+    assert keystore.known_identity(42) is None
+
+
+def test_replace_contact_connu(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.pin_identity(42, _contact_key())
+    new_key = _contact_key()
+
+    keystore.replace_identity(42, new_key)
+
+    assert keystore.known_identity(42) == new_key
+    assert Keystore.open(path, PASSPHRASE).known_identity(42) == new_key
+
+
+def test_pin_conserve_une_copie_de_la_cle(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    bob_key = _contact_key()
+    mutable = bytearray(bob_key)
+
+    keystore.pin_identity(42, mutable)
+    mutable[0] ^= 0x01  # l'appelant modifie son buffer après coup
+
+    assert keystore.known_identity(42) == bob_key
+
+
+def test_cle_de_mauvaise_taille_refusee(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    with pytest.raises(KeystoreError):
+        keystore.pin_identity(42, b"\x00" * 1184)  # taille d'une clé ML-KEM
+
+    assert keystore.known_identity(42) is None
