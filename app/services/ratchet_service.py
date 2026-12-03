@@ -107,3 +107,33 @@ class RatchetChain:
         self.counter += 1
 
         return plaintext
+
+    def to_state(self) -> dict:
+        """
+        État complet de la chaîne, pour la sauvegarder (keystore).
+        La clé de chaîne est un secret : cet état ne doit jamais être
+        écrit en clair.
+        """
+        return {
+            "chain_key": self._chain_key,
+            "sender_id": self._sender_id,
+            "recipient_id": self._recipient_id,
+            "handshake_id": self._handshake_id,
+            "counter": self.counter,
+        }
+
+    @classmethod
+    def from_state(cls, state: dict) -> "RatchetChain":
+        """Reconstruit une chaîne à partir de to_state()."""
+        counter = int(state["counter"])
+        if counter < 0:
+            raise ValueError("Compteur de chaîne invalide")
+
+        chain = cls(
+            bytes(state["chain_key"]),
+            int(state["sender_id"]),
+            int(state["recipient_id"]),
+            int(state["handshake_id"]),
+        )
+        chain.counter = counter
+        return chain

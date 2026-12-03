@@ -1,3 +1,4 @@
+import base64, hashlib
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
@@ -87,3 +88,21 @@ def derive_session_key(
         salt=None,
         info=b"pqc-messenger/session/v2|" + context,
     ).derive(prekey_secret + ephemeral_secret)
+
+def session_context(handshake: dict) -> bytes:
+    """
+    Contexte de dérivation de la clé de session, commun à Alice et Bob.
+
+    `handshake` est la représentation JSON renvoyée par le serveur
+    (champs binaires en base64). Les deux côtés doivent appeler cette
+    même fonction : une seule différence d'octet donnerait deux clés
+    de session différentes.
+    """
+    binding = hashlib.sha256(
+        base64.b64decode(handshake["ephemeral_public_key"], validate=True)
+        + base64.b64decode(handshake["prekey_ciphertext"], validate=True)
+    ).digest()
+    return (
+        f"{handshake['id']}|{handshake['initiator_id']}|"
+        f"{handshake['recipient_id']}|{handshake['prekey_id']}|"
+    ).encode() + binding

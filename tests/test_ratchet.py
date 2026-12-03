@@ -1,4 +1,4 @@
-import pytest
+import pytest, os
 from cryptography.exceptions import InvalidTag
 
 from app.services.ratchet_service import (
@@ -140,3 +140,30 @@ def test_cle_courante_ne_permet_pas_de_lire_le_passe():
 
     with pytest.raises(ValueError):
         stolen.decrypt(old)
+
+def test_chaine_restauree_continue_la_conversation():
+    a2b, _ = derive_chains(os.urandom(32), 17)
+    sender = RatchetChain(a2b, 1, 2, 17)
+    receiver = RatchetChain(a2b, 1, 2, 17)
+
+    for text in (b"un", b"deux"):
+        assert receiver.decrypt(sender.encrypt(text)) == text
+
+    # Simule un redémarrage du client des deux côtés
+    sender = RatchetChain.from_state(sender.to_state())
+    receiver = RatchetChain.from_state(receiver.to_state())
+
+    assert receiver.decrypt(sender.encrypt(b"trois")) == b"trois"
+
+
+def test_chaine_restauree_ne_reutilise_pas_de_compteur():
+    a2b, _ = derive_chains(os.urandom(32), 17)
+    sender = RatchetChain(a2b, 1, 2, 17)
+    sender.encrypt(b"un")
+    sender.encrypt(b"deux")
+
+    restored = RatchetChain.from_state(sender.to_state())
+    wire = restored.encrypt(b"trois")
+
+    # Les 4 premiers octets du message sont le compteur
+    assert int.from_bytes(wire[:4], "big") == 2

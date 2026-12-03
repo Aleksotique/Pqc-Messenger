@@ -1,5 +1,4 @@
 import base64
-import hashlib
 from types import SimpleNamespace
 
 from app.services.pqc_service import generate_mlkem_keypair
@@ -10,6 +9,7 @@ from app.services.pfs_service import (
     create_ephemeral_secret,
     recover_ephemeral_secret,
     derive_session_key,
+    session_context
 )
 from app.services.ratchet_service import RatchetChain, derive_chains
 from app.services.pqc_service import (
@@ -27,21 +27,6 @@ def b64(data: bytes) -> str:
 
 def unb64(data: str) -> bytes:
     return base64.b64decode(data, validate=True)
-
-
-def session_context(h: dict) -> bytes:
-    """
-    Contexte commun à Alice et Bob, construit à partir de la
-    représentation JSON du handshake renvoyée par le serveur.
-    """
-    binding = hashlib.sha256(
-        unb64(h["ephemeral_public_key"]) + unb64(h["prekey_ciphertext"])
-    ).digest()
-    return (
-        f"{h['id']}|{h['initiator_id']}|{h['recipient_id']}|"
-        f"{h['prekey_id']}|"
-    ).encode() + binding
-
 
 
 def ensure_identity(client, user):
