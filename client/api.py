@@ -97,6 +97,9 @@ class ApiClient:
         """Une PreKey disponible de user_id : {"id", "user_id", "public_key", "signature"}."""
         return self._request("GET", f"/api/prekeys/{user_id}")
 
+    def get_username(self, user_id: int) -> str:
+        return self._request("GET", f"/api/identity/{user_id}")["username"]
+
     # ------------------------------------------------------------
     # Handshakes
     # ------------------------------------------------------------
