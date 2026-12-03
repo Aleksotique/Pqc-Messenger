@@ -44,7 +44,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from app.services.pqc_service import ML_DSA_ALGORITHM, ML_DSA_PUBLIC_KEY_SIZE, generate_mldsa_keypair
 from app.services.pqc_service import sign as mldsa_sign
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 SCRYPT_N = 2 ** 15
 SCRYPT_R = 8
@@ -75,6 +75,26 @@ def _b64(data: bytes) -> str:
 def _unb64(text: str) -> bytes:
     return base64.b64decode(text, validate=True)
 
+def _chain_to_json(state: dict) -> dict:
+    """État de RatchetChain (bytes) -> dictionnaire sérialisable en JSON."""
+    return {
+        "chain_key": _b64(state["chain_key"]),
+        "sender_id": int(state["sender_id"]),
+        "recipient_id": int(state["recipient_id"]),
+        "handshake_id": int(state["handshake_id"]),
+        "counter": int(state["counter"]),
+    }
+
+
+def _chain_from_json(data: dict) -> dict:
+    """Inverse de _chain_to_json."""
+    return {
+        "chain_key": _unb64(data["chain_key"]),
+        "sender_id": int(data["sender_id"]),
+        "recipient_id": int(data["recipient_id"]),
+        "handshake_id": int(data["handshake_id"]),
+        "counter": int(data["counter"]),
+    }
 
 def _normalize(passphrase: str) -> bytes:
     if not isinstance(passphrase, str) or not passphrase:
@@ -106,7 +126,7 @@ def _aad(n: int, salt: bytes) -> bytes:
 class Keystore:
     """Ne pas instancier directement : utiliser create, open ou open_or_create."""
 
-    def __init__(self, path: Path, key: bytes, salt: bytes, n: int, prekeys: dict, identity: dict, known_identities: dict):
+    def __init__(self, path: Path, key: bytes, salt: bytes, n: int, prekeys: dict, identity: dict, known_identities: dict, pending_handshakes: dict, sessions: dict):
         self._path = path
         self._key = key
         self._salt = salt
@@ -114,6 +134,8 @@ class Keystore:
         self._prekeys = prekeys                    # {"id serveur": clé privée (bytes)}
         self._identity = identity                  # {"algorithm": str, "public_key": bytes, "secret_key": bytes}
         self._known_identities = known_identities  # {"user_id": {"algorithm": str, "public_key": bytes}}
+        self._pending_handshakes = pending_handshakes
+        self._sessions = sessions
 
     # ------------------------------------------------------------
     # Création / ouverture
@@ -134,7 +156,7 @@ class Keystore:
         salt = os.urandom(SALT_SIZE)
         key = _derive_key(secret, salt, scrypt_n)
 
-        keystore = cls(path, key, salt, scrypt_n, {}, identity, {})
+        keystore = cls(path, key, salt, scrypt_n, {}, identity, {}, {}, {})
         keystore._save()
         return keystore
 
@@ -196,13 +218,29 @@ class Keystore:
                 str(int(user_id)): {"algorithm": contact["algorithm"], "public_key": _unb64(contact["public_key"])}
                 for user_id, contact in payload["known_identities"].items()
             }
+            pending_handshakes = {
+                str(int(handshake_id)): {
+                    "recipient_id": int(pending["recipient_id"]),
+                    "ephemeral_secret_key": _unb64(pending["ephemeral_secret_key"]),
+                    "s1": _unb64(pending["s1"]),
+                }
+                for handshake_id, pending in payload["pending_handshakes"].items()
+            }
+            sessions = {
+                str(int(contact_id)): {
+                    "handshake_id": int(session["handshake_id"]),
+                    "send_chain": _chain_from_json(session["send_chain"]),
+                    "recv_chain": _chain_from_json(session["recv_chain"]),
+                }
+                for contact_id, session in payload["sessions"].items()
+            }
 
             if identity["algorithm"] != ML_DSA_ALGORITHM:
                 raise KeystoreError("Algorithme d'identité non pris en charge")
         except (KeyError, TypeError, ValueError):
             raise KeystoreError("Contenu du keystore invalide") from None
 
-        return cls(path, key, salt, n, prekeys, identity, known_identities)
+        return cls(path, key, salt, n, prekeys, identity, known_identities, pending_handshakes, sessions)
 
     @classmethod
     def open_or_create(
@@ -346,6 +384,138 @@ class Keystore:
             raise
 
     # ------------------------------------------------------------
+    # Handshakes en attente (côté initiateur)
+    # ------------------------------------------------------------
+
+    def add_pending_handshake(self, handshake_id, recipient_id,
+                              ephemeral_secret_key: bytes, s1: bytes) -> None:
+        """Alice mémorise ce qu'il lui faut pour finaliser le handshake."""
+        for value in (ephemeral_secret_key, s1):
+            if not isinstance(value, (bytes, bytearray)) or not value:
+                raise KeystoreError("Secret de handshake invalide")
+
+        key = str(int(handshake_id))
+
+        if key in self._pending_handshakes:
+            raise KeystoreError(f"Le handshake #{key} est déjà en attente")
+
+        self._pending_handshakes[key] = {
+            "recipient_id": int(recipient_id),
+            "ephemeral_secret_key": bytes(ephemeral_secret_key),
+            "s1": bytes(s1),
+        }
+
+        try:
+            self._save()
+        except BaseException:
+            del self._pending_handshakes[key]
+            raise
+
+    def pending_handshake_ids(self) -> list:
+        return sorted(int(key) for key in self._pending_handshakes)
+
+    def get_pending_handshake(self, handshake_id) -> dict:
+        """Lit un handshake en attente sans le supprimer."""
+        try:
+            return dict(self._pending_handshakes[str(int(handshake_id))])
+        except KeyError:
+            raise KeyError(f"Aucun handshake en attente #{handshake_id}") from None
+
+    # ------------------------------------------------------------
+    # Sessions
+    # ------------------------------------------------------------
+
+    def _set_session(self, contact_id, handshake_id, send_state, recv_state):
+        """Remplace la session et renvoie (clé, ancienne session ou None)."""
+        key = str(int(contact_id))
+        old = self._sessions.get(key)
+        self._sessions[key] = {
+            "handshake_id": int(handshake_id),
+            "send_chain": dict(send_state),
+            "recv_chain": dict(recv_state),
+        }
+        return key, old
+
+    def _restore_session(self, key, old):
+        if old is None:
+            del self._sessions[key]
+        else:
+            self._sessions[key] = old
+
+    def complete_handshake(self, handshake_id, contact_id,
+                           send_state: dict, recv_state: dict) -> None:
+        """
+        Côté Alice : supprime le handshake en attente ET crée la session,
+        en une seule écriture (jamais l'un sans l'autre sur le disque).
+        """
+        hs_key = str(int(handshake_id))
+
+        if hs_key not in self._pending_handshakes:
+            raise KeyError(f"Aucun handshake en attente #{handshake_id}")
+
+        pending = self._pending_handshakes.pop(hs_key)
+        key, old = self._set_session(contact_id, handshake_id, send_state, recv_state)
+
+        try:
+            self._save()
+        except BaseException:
+            self._pending_handshakes[hs_key] = pending
+            self._restore_session(key, old)
+            raise
+
+    def accept_handshake(self, prekey_id, handshake_id, contact_id,
+                         send_state: dict, recv_state: dict) -> None:
+        """
+        Côté Bob : supprime la clé privée de la PreKey ET crée la session,
+        en une seule écriture.
+        """
+        pk_key = str(int(prekey_id))
+
+        if pk_key not in self._prekeys:
+            raise KeyError(f"Aucune clé privée pour la PreKey #{prekey_id}")
+
+        private_key = self._prekeys.pop(pk_key)
+        key, old = self._set_session(contact_id, handshake_id, send_state, recv_state)
+
+        try:
+            self._save()
+        except BaseException:
+            self._prekeys[pk_key] = private_key
+            self._restore_session(key, old)
+            raise
+
+    def save_session(self, contact_id, send_state: dict, recv_state: dict) -> None:
+        """Met à jour les chaînes d'une session existante (après chaque message)."""
+        key = str(int(contact_id))
+
+        if key not in self._sessions:
+            raise KeyError(f"Aucune session avec le contact #{contact_id}")
+
+        old = self._sessions[key]
+        self._sessions[key] = {
+            "handshake_id": old["handshake_id"],
+            "send_chain": dict(send_state),
+            "recv_chain": dict(recv_state),
+        }
+
+        try:
+            self._save()
+        except BaseException:
+            self._sessions[key] = old
+            raise
+
+    def get_session(self, contact_id) -> dict | None:
+        """Renvoie {"handshake_id", "send_chain", "recv_chain"}, ou None."""
+        session = self._sessions.get(str(int(contact_id)))
+        if session is None:
+            return None
+        return {
+            "handshake_id": session["handshake_id"],
+            "send_chain": dict(session["send_chain"]),
+            "recv_chain": dict(session["recv_chain"]),
+        }
+
+    # ------------------------------------------------------------
     # Écriture
     # ------------------------------------------------------------
 
@@ -361,6 +531,22 @@ class Keystore:
             "known_identities": {
                 user_id: {"algorithm": contact["algorithm"], "public_key": _b64(contact["public_key"])}
                 for user_id, contact in self._known_identities.items()
+            },
+            "pending_handshakes": {
+                handshake_id: {
+                    "recipient_id": pending["recipient_id"],
+                    "ephemeral_secret_key": _b64(pending["ephemeral_secret_key"]),
+                    "s1": _b64(pending["s1"]),
+                }
+                for handshake_id, pending in self._pending_handshakes.items()
+            },
+            "sessions": {
+                contact_id: {
+                    "handshake_id": session["handshake_id"],
+                    "send_chain": _chain_to_json(session["send_chain"]),
+                    "recv_chain": _chain_to_json(session["recv_chain"]),
+                }
+                for contact_id, session in self._sessions.items()
             },
         },
         sort_keys=True,

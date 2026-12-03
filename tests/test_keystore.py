@@ -1,3 +1,4 @@
+import os
 import base64
 import json
 
@@ -11,6 +12,7 @@ from client.keystore import (
 )
 
 from app.services.pqc_service import generate_mldsa_keypair, verify
+from app.services.ratchet_service import RatchetChain, derive_chains
 
 PASSPHRASE = "correct horse battery staple"
 SECRET = bytes(range(256)) * 9   # 2304 octets, de la taille d'une clé privée
@@ -332,3 +334,106 @@ def test_cle_de_mauvaise_taille_refusee(path):
         keystore.pin_identity(42, b"\x00" * 1184)  # taille d'une clé ML-KEM
 
     assert keystore.known_identity(42) is None
+
+# ------------------------------------------------------------
+# Handshakes en attente et sessions
+# ------------------------------------------------------------
+
+EPHEMERAL = b"\x01" * 2400  # le keystore ne contrôle pas la taille
+S1 = b"\x02" * 32
+
+
+def _chains(handshake_id=17):
+    """Chaînes d'Alice (id 1) avec Bob (id 2)."""
+    a2b, b2a = derive_chains(os.urandom(32), handshake_id)
+    send = RatchetChain(a2b, 1, 2, handshake_id)
+    recv = RatchetChain(b2a, 2, 1, handshake_id)
+    return send, recv, a2b
+
+
+def test_handshake_en_attente_persiste(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.add_pending_handshake(17, 2, EPHEMERAL, S1)
+
+    reopened = Keystore.open(path, PASSPHRASE)
+
+    assert reopened.pending_handshake_ids() == [17]
+    pending = reopened.get_pending_handshake(17)
+    assert pending == {"recipient_id": 2, "ephemeral_secret_key": EPHEMERAL, "s1": S1}
+
+
+def test_handshake_en_attente_en_double_refuse(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.add_pending_handshake(17, 2, EPHEMERAL, S1)
+
+    with pytest.raises(KeystoreError):
+        keystore.add_pending_handshake(17, 2, EPHEMERAL, S1)
+
+
+def test_complete_handshake_remplace_l_attente_par_une_session(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.add_pending_handshake(17, 2, EPHEMERAL, S1)
+    send, recv, _ = _chains()
+
+    keystore.complete_handshake(17, 2, send.to_state(), recv.to_state())
+
+    reopened = Keystore.open(path, PASSPHRASE)
+    assert reopened.pending_handshake_ids() == []
+    assert reopened.get_session(2)["handshake_id"] == 17
+
+
+def test_complete_handshake_inconnu_refuse(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    send, recv, _ = _chains()
+
+    with pytest.raises(KeyError):
+        keystore.complete_handshake(17, 2, send.to_state(), recv.to_state())
+
+    assert keystore.get_session(2) is None
+
+
+def test_accept_handshake_consomme_la_prekey(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.add_prekey(5, SECRET)
+    send, recv, _ = _chains()
+
+    keystore.accept_handshake(5, 17, 1, send.to_state(), recv.to_state())
+
+    reopened = Keystore.open(path, PASSPHRASE)
+    assert not reopened.has_prekey(5)
+    assert reopened.get_session(1)["handshake_id"] == 17
+
+
+def test_session_restauree_continue_la_conversation(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.add_pending_handshake(17, 2, EPHEMERAL, S1)
+    send, recv, a2b = _chains()
+    bob_recv = RatchetChain(a2b, 1, 2, 17)  # la chaîne de réception de Bob
+
+    assert bob_recv.decrypt(send.encrypt(b"un")) == b"un"
+    keystore.complete_handshake(17, 2, send.to_state(), recv.to_state())
+
+    # Redémarrage du client d'Alice
+    session = Keystore.open(path, PASSPHRASE).get_session(2)
+    restored = RatchetChain.from_state(session["send_chain"])
+
+    assert bob_recv.decrypt(restored.encrypt(b"deux")) == b"deux"
+
+
+def test_save_session_met_a_jour_le_compteur(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+    keystore.add_pending_handshake(17, 2, EPHEMERAL, S1)
+    send, recv, _ = _chains()
+    keystore.complete_handshake(17, 2, send.to_state(), recv.to_state())
+
+    send.encrypt(b"un")
+    keystore.save_session(2, send.to_state(), recv.to_state())
+
+    session = Keystore.open(path, PASSPHRASE).get_session(2)
+    assert session["send_chain"]["counter"] == 1
+
+
+def test_session_inconnue_renvoie_none(path):
+    keystore = Keystore.create(path, PASSPHRASE, **FAST)
+
+    assert keystore.get_session(2) is None
