@@ -77,7 +77,7 @@ def create_app(config: dict | None = None):
 
     from app.routes.health import HealthResource
     from app.routes.auth import RegisterResource, LoginResource
-    from app.routes.user import MeResource
+    from app.routes.user import MeResource, UserByUsernameResource
     from app.routes.messages import MessageListResource
     from app.routes.keys import (
         MyPublicKeyResource,
@@ -101,6 +101,7 @@ def create_app(config: dict | None = None):
     api.add_resource(RegisterResource, "/api/auth/register")
     api.add_resource(LoginResource, "/api/auth/login")
     api.add_resource(MeResource, "/api/me")
+    api.add_resource(UserByUsernameResource, "/api/users/<string:username>")
     api.add_resource(MessageListResource, "/api/messages")
     api.add_resource(MyPublicKeyResource, "/api/keys/me")
     api.add_resource(UserPublicKeyResource, "/api/keys/<int:user_id>")
