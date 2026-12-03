@@ -3,15 +3,24 @@
 Messagerie chiffrée post-quantique : le serveur transmet et stocke les
 messages sans jamais accéder à leur contenu en clair.
 
-Stack : Flask, PostgreSQL 17, Docker, ML-KEM-768 (liboqs), HKDF-SHA256,
-AES-256-GCM, JWT, bcrypt.
+Stack : Flask, PostgreSQL 17, Docker ou Podman, ML-KEM-768 et ML-DSA-65
+(liboqs), HKDF-SHA256, AES-256-GCM, scrypt, JWT, bcrypt.
 
 Voir [docs/SECURITY.md](docs/SECURITY.md) pour le protocole, les garanties
 et les limites connues.
 
+## Fonctionnalités
+
+- Échange de clés post-quantique ML-KEM-768 (PreKey à usage unique + clé éphémère).
+- Authentification des clés par signature ML-DSA-65 (PreKeys et handshakes),
+  avec épinglage des identités (TOFU) et alerte en cas de changement de clé.
+- Ratchet symétrique : une clé AES-256-GCM différente par message.
+- Keystore local chiffré (scrypt + AES-256-GCM).
+- Client en ligne de commande.
+
 ## Prérequis
 
-- Docker Desktop
+- Docker ou Podman (avec `docker compose` ou `podman compose`)
 - Python 3.13
 - liboqs (installé automatiquement avec `liboqs-python`, voir ci-dessous)
 
@@ -46,13 +55,13 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 Démarre PostgreSQL :
 
 ```bash
-docker compose up -d
+docker compose up -d             # ou : podman compose up -d
 ```
 
-Crée la base de développement et la base de test (une seule fois) :
+Crée la base de test (une seule fois ; la base de développement est créée par
+le conteneur) :
 
 ```bash
-docker exec pqc-messenger-postgres psql -U pqc_user -d postgres -c "CREATE DATABASE pqc_messenger;"
 docker exec pqc-messenger-postgres psql -U pqc_user -d postgres -c "CREATE DATABASE pqc_messenger_test;"
 ```
 
@@ -74,6 +83,64 @@ python run.py
 
 L'API écoute sur `http://127.0.0.1:5000/api`.
 
+## Utilisation du client
+
+Le client garde un dossier par profil dans `~/.pqc-messenger/<profil>/`
+(configuration et keystore chiffré). L'option `--profile` permet de faire
+tourner plusieurs utilisateurs sur la même machine.
+
+La phrase de passe du keystore est demandée à chaque commande. Pour une
+démonstration, on peut la fournir par la variable `PQC_PASSPHRASE` (à éviter
+en usage réel : elle reste dans l'environnement et l'historique).
+
+### Premier lancement (chaque utilisateur)
+
+```bash
+python -m client.cli --profile alice register --username alice --email alice@example.com
+python -m client.cli --profile alice login --email alice@example.com
+python -m client.cli --profile alice init      # keystore, identité, 5 PreKeys signées
+```
+
+### Conversation
+
+```bash
+# Alice initie la conversation (vérifie l'identité et la PreKey de Bob)
+python -m client.cli --profile alice connect bob
+
+# Bob vérifie le handshake d'Alice et y répond
+python -m client.cli --profile bob sync
+
+# Alice finalise la session, puis écrit
+python -m client.cli --profile alice sync
+python -m client.cli --profile alice send bob "Bonjour Bob !"
+
+# Bob lit et répond
+python -m client.cli --profile bob sync
+python -m client.cli --profile bob send alice "Salut Alice"
+```
+
+`sync` traite tout ce qui est en attente : réponses aux handshakes reçus,
+finalisation des handshakes initiés, lecture des nouveaux messages.
+
+### Autres commandes
+
+| Commande | Rôle |
+|---|---|
+| `fingerprint` | affiche son empreinte d'identité |
+| `fingerprint <user>` | affiche l'empreinte enregistrée d'un correspondant |
+| `trust <user>` | accepte une nouvelle clé d'identité après comparaison des empreintes hors serveur |
+| `prekeys --count N` | publie de nouvelles PreKeys |
+
+Si la clé d'identité d'un correspondant change, le client affiche une alerte
+avec les deux empreintes et annule l'opération (code de sortie `2`).
+
+### Vérifier que le serveur ne stocke que du chiffré
+
+```bash
+docker exec -it pqc-messenger-postgres psql -U pqc_user -d pqc_messenger \
+  -c "SELECT sender_id, recipient_id, counter, left(ciphertext, 40) FROM messages;"
+```
+
 ## Tests
 
 ```bash
@@ -85,23 +152,21 @@ La suite utilise la base `pqc_messenger_test` (le nom doit se terminer par
 chaque test.
 
 Les tests ne demandent pas de serveur lancé : ils utilisent le client de test
-Flask.
+Flask, y compris pour le client (`tests/test_protocol.py`).
 
 ## Structure
 
-app/ API Flask (routes, modèles, services cryptographiques)
-client/ Côté client : génération et stockage des clés
-migrations/ Migrations Alembic (seule source de vérité du schéma)
-tests/ Suite pytest
-docs/ Documentation de sécurité
+```
+app/          API Flask (routes, modèles, services cryptographiques)
+client/       Client : keystore chiffré, accès HTTP, protocole, ligne de commande
+migrations/   Migrations Alembic (seule source de vérité du schéma)
+tests/        Suite pytest
+docs/         Documentation de sécurité
+```
 
 ## Limites
 
 Ce projet est un prototype académique. Il n'est pas prévu pour la production.
-Les limites connues (PFS au niveau du message, authentification des clés,
-stockage des clés privées, métadonnées) sont listées dans
-[docs/SECURITY.md](docs/SECURITY.md#5-limites-connues).
-
-## Fonctionnalités
-
-Authentification des clés par signature ML-DSA-65 (PreKeys et handshakes), avec épinglage des identités (TOFU)
+Les limites connues (premier contact, PFS au niveau du message, absence de
+TLS, métadonnées…) sont listées dans
+[docs/SECURITY.md](docs/SECURITY.md#6-limites-connues).
