@@ -93,20 +93,22 @@ def _passphrase(confirm: bool = False) -> str:
         raise protocol.ProtocolError("Les phrases de passe ne correspondent pas.")
     return passphrase
 
+def _account_password(prompt: str = "Mot de passe : ") -> str:
+    return os.environ.get("PQC_PASSWORD") or getpass.getpass(prompt)
 
 # ------------------------------------------------------------
 # Commandes
 # ------------------------------------------------------------
 
 def cmd_register(profile: Profile, args) -> None:
-    password = getpass.getpass("Mot de passe du compte : ")
+    password = _account_password("Mot de passe du compte : ")
     user_id = profile.api(logged_in=False).register(args.username, args.email, password)
     print(f"Compte créé (id {user_id}). Connectez-vous avec la commande login.")
 
 
 def cmd_login(profile: Profile, args) -> None:
     api = profile.api(logged_in=False)
-    profile.config["token"] = api.login(args.email, getpass.getpass("Mot de passe : "))
+    profile.config["token"] = api.login(args.email, _account_password("Mot de passe : "))
     me = api.me()
     profile.config["user_id"] = me["id"]
     profile.config["contacts"][str(me["id"])] = me["username"]
