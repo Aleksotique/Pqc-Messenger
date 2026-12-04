@@ -34,3 +34,6 @@ typing_extensions==4.16.0
 tzdata==2026.3
 urllib3==2.7.0
 Werkzeug==3.1.8
+gunicorn==27.0.1
+Flask-Limiter==4.1.1
+pytest==9.2.0
