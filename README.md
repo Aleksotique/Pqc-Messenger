@@ -9,6 +9,76 @@ Stack : Flask, PostgreSQL 17, Docker ou Podman, ML-KEM-768 et ML-DSA-65
 Voir [docs/SECURITY.md](docs/SECURITY.md) pour le protocole, les garanties
 et les limites connues.
 
+## Le projet en bref
+
+### Le problème
+
+Dans une messagerie classique, le serveur peut lire les messages qu'il
+transporte. Même chiffrés de bout en bout, la plupart reposent sur des
+algorithmes (RSA, courbes elliptiques) qu'un ordinateur quantique suffisamment
+puissant pourrait casser. Un attaquant peut déjà enregistrer des échanges
+aujourd'hui pour les déchiffrer plus tard (*harvest now, decrypt later*).
+
+PQC Messenger répond aux deux problèmes :
+
+- **le serveur ne voit jamais un message en clair** : tout est chiffré et
+  déchiffré sur les clients ;
+- **la cryptographie est post-quantique** : ML-KEM et ML-DSA, standardisés par
+  le NIST en 2024 (FIPS 203 et 204), résistent aux attaques connues par
+  ordinateur quantique.
+
+### Le principe
+
+On ne fait **pas confiance au serveur**. Il stocke et relaie des clés publiques,
+des signatures et des messages chiffrés, mais un serveur compromis ne doit
+pouvoir ni lire les messages, ni se faire passer pour un utilisateur sans être
+détecté.
+
+```
+   Alice (client)                 Serveur                  Bob (client)
+   ──────────────                 ───────                  ────────────
+                                              ◄── identité ML-DSA publique
+                                              ◄── PreKeys ML-KEM signées
+
+   récupère identité + PreKey ──►
+   vérifie la signature
+   encapsule, signe le handshake ──► stocke ──► vérifie la signature d'Alice
+                                              ◄── répond (encapsulation)
+   même clé de session          ◄── relaie        même clé de session
+
+   chiffre un message ─────────► stocke ───────► déchiffre
+                          (ne voit que du chiffré)
+```
+
+### Les étapes
+
+1. **Identité.** Chaque utilisateur génère, sur son client, une clé d'identité
+   ML-DSA-65. La clé secrète reste dans un keystore local chiffré ; seule la
+   clé publique est envoyée au serveur.
+2. **PreKeys.** Chaque utilisateur publie des clés ML-KEM-768 à usage unique,
+   **signées** avec sa clé d'identité.
+3. **Handshake.** Pour écrire à Bob, Alice récupère son identité et une de ses
+   PreKeys, vérifie la signature, puis établit avec lui un secret partagé
+   (deux encapsulations ML-KEM). Son handshake est lui aussi signé, pour que
+   Bob sache qu'il vient bien d'elle.
+4. **Confiance (TOFU).** Au premier contact, chaque client enregistre la clé
+   d'identité de son correspondant, comme SSH avec `known_hosts`. Si le
+   serveur la remplace plus tard, le client bloque et affiche une alerte avec
+   les empreintes à comparer.
+5. **Messages.** À partir du secret partagé, chaque côté dérive une clé de
+   session, puis une **clé AES-256-GCM différente pour chaque message**
+   (ratchet). Une clé de message volée ne permet pas de lire les autres.
+
+### Ce que contient le dépôt
+
+- une **API REST** (Flask + PostgreSQL) qui stocke et relaie, sans jamais
+  détenir de secret ;
+- un **client en ligne de commande** qui fait toute la cryptographie et toutes
+  les vérifications ;
+- une **suite de tests** qui couvre le fonctionnement normal et simule un
+  serveur malveillant (clés substituées, handshakes falsifiés) ;
+- des **scripts de démonstration** (`scripts/demo/`).
+
 ## Fonctionnalités
 
 - Échange de clés post-quantique ML-KEM-768 (PreKey à usage unique + clé éphémère).
@@ -34,6 +104,19 @@ python -m venv .venv
 source .venv/bin/activate        # Windows : .venv\Scripts\activate
 pip install -r requirements.txt
 ```
+
+### Avec un devcontainer (optionnel)
+
+Le dossier `.devcontainer/` décrit un environnement de développement Python
+3.13 prêt à l'emploi. Il partage le réseau de l'hôte : le `.env` est identique
+dedans et dehors. À l'ouverture, la `.venv` est créée et les dépendances
+installées automatiquement.
+
+- **Zed** : ouvrir le projet puis « Open in Container ». Avec Podman, ajouter
+  `"use_podman": true` dans les réglages de Zed.
+- **VS Code** : extension Dev Containers, « Reopen in Container ».
+
+PostgreSQL reste lancé sur l'hôte (voir ci-dessous).
 
 ## Configuration
 
@@ -140,6 +223,21 @@ avec les deux empreintes et annule l'opération (code de sortie `2`).
 docker exec -it pqc-messenger-postgres psql -U pqc_user -d pqc_messenger \
   -c "SELECT sender_id, recipient_id, counter, left(ciphertext, 40) FROM messages;"
 ```
+
+## Démonstration
+
+Les scripts de `scripts/demo/` enchaînent un scénario complet : création des
+comptes, conversation, vue de la base (uniquement du chiffré), puis deux
+attaques d'un serveur compromis, détectées respectivement par la signature
+des PreKeys et par le TOFU.
+
+```bash
+./scripts/demo/demo.sh                      # avec une pause entre chaque étape
+NO_PAUSE=1 YES=1 ./scripts/demo/demo.sh     # d'une traite
+```
+
+Le serveur doit tourner (`flask --app run run` ou l'image `pqc-api`).
+**`00_reset.sh` efface la base de développement**, après confirmation.
 
 ## Tests
 
