@@ -26,7 +26,6 @@ class PreKeyListResource(Resource):
 
         user_id = int(get_jwt_identity())
 
-        # 1. Format -> 400
         try:
             public_key = base64.b64decode(data["public_key"], validate=True)
             signature = base64.b64decode(data["signature"], validate=True)
@@ -39,7 +38,6 @@ class PreKeyListResource(Resource):
         if len(signature) != ML_DSA_SIGNATURE_SIZE:
             return {"message": "Signature ML-DSA-65 invalide"}, 400
 
-        # 2. L'identité doit être publiée avant toute PreKey -> 409
         user = db.session.get(User, user_id)
 
         if not user or not user.identity_public_key:
@@ -47,7 +45,6 @@ class PreKeyListResource(Resource):
                 "message": "Publiez votre clé d'identité avant vos PreKeys"
             }, 409
 
-        # 3. La signature doit être valide -> 400
         try:
             verify(
                 base64.b64decode(user.identity_public_key),
@@ -57,7 +54,6 @@ class PreKeyListResource(Resource):
         except InvalidSignature:
             return {"message": "Signature de PreKey invalide"}, 400
 
-        # 4. Enregistrement (formes base64 canoniques)
         prekey = PreKey(
             user_id=user_id,
             public_key=base64.b64encode(public_key).decode("ascii"),

@@ -89,9 +89,6 @@ class MyIdentityKeyResource(Resource):
     def post(self):
         """
         Publie la clé publique d'identité ML-DSA de l'utilisateur connecté.
-
-        Une identité publiée ne peut pas être remplacée (409) : sinon le
-        serveur, ou quiconque vole le JWT, pourrait substituer sa propre clé.
         """
         parser = reqparse.RequestParser()
         parser.add_argument("public_key", required=True, type=str)

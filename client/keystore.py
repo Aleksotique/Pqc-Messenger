@@ -9,7 +9,7 @@ scrypt.
 Format du fichier :
 
     {
-      "version": 2,
+      "version": 3,
       "n": 32768, "r": 8, "p": 1,      paramètres scrypt
       "salt": "...",                    sel scrypt (base64)
       "nonce": "...",                   nonce AES-GCM (base64)

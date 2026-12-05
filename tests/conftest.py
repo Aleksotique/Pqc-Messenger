@@ -17,8 +17,6 @@ _db_name = TEST_DB_URL.rsplit("/", 1)[-1].split("?")[0]
 assert _db_name.endswith("_test"), "La base de test doit se terminer par _test"
 
 
-# Avant l'import de l'app : load_dotenv() ne remplace pas
-# une variable d'environnement déjà définie.
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-at-least-32-bytes!!")
 
@@ -60,9 +58,6 @@ def clean_db(app):
 def rate_limited(app):
     """
     Active le rate limiting pour un test.
-
-    À placer EN DERNIER dans les arguments du test, pour que les
-    utilisateurs (alice, bob...) soient créés avant l'activation.
     """
     limiter.enabled = True
     limiter.reset()
